@@ -20,7 +20,8 @@ try {
         --distpath dist `
         --workpath .build/standalone-icons-build `
         --specpath .build/standalone-icons-spec `
-        --paths "$ufc3Src" --paths "$ufc4Src" --paths "$ufc4Kb" --paths "$vendor" `
+        --paths "$vendor" --paths "$ufc3Src" --paths "$ufc4Src" --paths "$ufc4Kb" `
+        --hidden-import keyboard_bindings --hidden-import keyboard_art `
         --add-data "$vendor/profiles;profiles" `
         --add-data "$vendor/keyboard-art;keyboard-art" `
         --add-data "$font;ufc4_keyboard/keyboard-art/font" `

@@ -11,13 +11,14 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+import time
 import urllib.request
 import webbrowser
 import zipfile
 
 import webview
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 GITHUB_RELEASES_API = "https://api.github.com/repos/thyaguster/ufc-controller-icons-mod/releases/latest"
 GITHUB_RELEASES_PAGE = "https://github.com/thyaguster/ufc-controller-icons-mod/releases/latest"
 
@@ -36,10 +37,9 @@ _REPO = _HERE.parent
 for _p in (
     _MEIPASS,
     _HERE,
+    _REPO / "vendor" / "xbox-icons",
     _REPO / "ufc3" / "src",
     _REPO / "ufc4" / "src",
-    _REPO / "ufc4" / "src" / "ufc4_keyboard",
-    _REPO / "vendor" / "xbox-icons",
 ):
     if _p and _p.exists() and str(_p) not in sys.path:
         sys.path.append(str(_p))
@@ -120,6 +120,180 @@ def _stock_ps_glyphs(colored: bool) -> list:
             d.polygon([(32, 17), (46, 44), (18, 44)], outline=ink, width=4)
         out.append(im)
     return out
+
+
+def _match_running_game(exe_name: str) -> str | None:
+    n = exe_name.casefold()
+    if n in ("ufc 6.exe", "ufc6.exe", "kyty.exe", "kyty_emulator.exe") or (n.startswith("ufc 6 ") and n.endswith(".exe")):
+        return "UFC6"
+    if n in ("ufc 5.exe", "ufc5.exe") or (n.startswith("ufc 5 ") and n.endswith(".exe")):
+        return "UFC5"
+    if n in ("ufc 4.exe", "ufc4.exe", "sacredfire.exe", "shadps4.exe") or (n.startswith(("ufc 4 ", "sacredfire")) and n.endswith(".exe")):
+        return "UFC4"
+    if n in ("ufc 3.exe", "ufc3.exe") or (n.startswith("ufc 3 ") and n.endswith(".exe")):
+        return "UFC3"
+    if n in ("ufc 2.exe", "ufc2.exe") or (n.startswith("ufc 2 ") and n.endswith(".exe")):
+        return "UFC2"
+    return None
+
+
+def _find_running_games() -> list[dict]:
+    if os.name != "nt":
+        return []
+    from ctypes import wintypes as w
+
+    class _PE32(ctypes.Structure):
+        _fields_ = [
+            ("size", w.DWORD), ("usage", w.DWORD), ("pid", w.DWORD),
+            ("heap", ctypes.c_size_t), ("module", w.DWORD), ("threads", w.DWORD),
+            ("parent", w.DWORD), ("priority", w.LONG), ("flags", w.DWORD),
+            ("exe", w.WCHAR * 260),
+        ]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.argtypes = [w.DWORD, w.DWORD]
+    k32.CreateToolhelp32Snapshot.restype = w.HANDLE
+    k32.Process32FirstW.argtypes = [w.HANDLE, ctypes.POINTER(_PE32)]
+    k32.Process32NextW.argtypes = [w.HANDLE, ctypes.POINTER(_PE32)]
+    k32.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+    k32.OpenProcess.restype = w.HANDLE
+    k32.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
+    k32.CloseHandle.argtypes = [w.HANDLE]
+
+    by_game: dict[str, dict] = {}
+    snap = k32.CreateToolhelp32Snapshot(2, 0)
+    if snap == ctypes.c_void_p(-1).value:
+        return []
+    try:
+        pe = _PE32()
+        pe.size = ctypes.sizeof(pe)
+        ok = k32.Process32FirstW(snap, ctypes.byref(pe))
+        while ok:
+            gid = _match_running_game(pe.exe)
+            if gid:
+                path = ""
+                hp = k32.OpenProcess(0x1000, False, pe.pid)
+                if hp:
+                    try:
+                        buf = ctypes.create_unicode_buffer(1024)
+                        sz = w.DWORD(1024)
+                        if k32.QueryFullProcessImageNameW(hp, 0, buf, ctypes.byref(sz)):
+                            path = buf.value
+                    finally:
+                        k32.CloseHandle(hp)
+                rec = by_game.setdefault(gid, {
+                    "game": gid,
+                    "label": f"UFC {gid[3:]}" if gid.startswith("UFC") else gid,
+                    "pids": [],
+                    "pid": 0,
+                    "exe": "",
+                    "hwnd": 0,
+                })
+                rec["pids"].append(int(pe.pid))
+                if not rec["exe"] or "novo" in pe.exe.casefold() or "kyty" in pe.exe.casefold():
+                    rec["pid"] = int(pe.pid)
+                    rec["exe"] = path or pe.exe
+            ok = k32.Process32NextW(snap, ctypes.byref(pe))
+    finally:
+        k32.CloseHandle(snap)
+
+    if not by_game:
+        return []
+
+    pid_to_game = {}
+    for gid, rec in by_game.items():
+        for p in rec["pids"]:
+            pid_to_game[p] = gid
+
+    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def _enum_cb(hwnd, _lp):
+        pid = w.DWORD(0)
+        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        gid = pid_to_game.get(int(pid.value))
+        if gid and (u32.IsWindowVisible(hwnd) or u32.IsIconic(hwnd)):
+            if u32.GetWindow(hwnd, 4) == 0:  # GW_OWNER == 0 (top-level)
+                rec = by_game[gid]
+                if not rec["hwnd"]:
+                    rec["hwnd"] = int(hwnd)
+                    rec["pid"] = int(pid.value)
+        return True
+
+    u32.EnumWindows(_enum_cb, 0)
+    return list(by_game.values())
+
+
+def _focus_game_hwnd(hwnd: int) -> bool:
+    if os.name != "nt" or not hwnd:
+        return False
+    try:
+        u32 = ctypes.windll.user32
+        if u32.IsIconic(hwnd):
+            u32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        else:
+            u32.ShowWindow(hwnd, 5)  # SW_SHOW
+        u32.SetForegroundWindow(hwnd)
+        return True
+    except Exception:
+        return False
+
+
+def _get_process_cmdline(pid: int) -> str:
+    if os.name != "nt" or not pid:
+        return ""
+    try:
+        out = subprocess.check_output(
+            ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command",
+             f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"],
+            creationflags=0x08000000,
+            timeout=5,
+        )
+        return out.decode("utf-8", errors="ignore").strip()
+    except Exception:
+        return ""
+
+
+def _close_running_game(info: dict, log_fn) -> None:
+    if os.name != "nt":
+        return
+    u32 = ctypes.windll.user32
+    k32 = ctypes.windll.kernel32
+    pids = list(info.get("pids") or [])
+    if info.get("hwnd"):
+        u32.PostMessageW(int(info["hwnd"]), 0x0010, 0, 0)  # WM_CLOSE
+    deadline = time.time() + 6.0
+    while time.time() < deadline:
+        still = [r for r in _find_running_games() if r["game"] == info["game"]]
+        if not still:
+            return
+        time.sleep(0.25)
+    # Force-terminate any remaining stub/game processes
+    for r in _find_running_games():
+        if r["game"] == info["game"]:
+            for p in r["pids"]:
+                hp = k32.OpenProcess(0x0001, False, int(p))
+                if hp:
+                    k32.TerminateProcess(hp, 0)
+                    k32.CloseHandle(hp)
+    time.sleep(0.6)
+
+
+def _relaunch_game(cmdline: str, exe_path: str) -> bool:
+    if os.name != "nt":
+        return False
+    cwd = str(Path(exe_path).parent) if exe_path and Path(exe_path).exists() else None
+    env = os.environ.copy()
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    try:
+        if cmdline:
+            subprocess.Popen(cmdline, cwd=cwd, env=env, creationflags=0x00000008 | 0x00000200, close_fds=True)
+            return True
+        if exe_path and Path(exe_path).is_file():
+            subprocess.Popen([exe_path], cwd=cwd, env=env, creationflags=0x00000008 | 0x00000200, close_fds=True)
+            return True
+    except Exception:
+        pass
+    return False
 
 
 class BridgeAPI:
@@ -264,9 +438,9 @@ class BridgeAPI:
         if not g or not t:
             return {"ready": False, "label": ""}
         if g in ("UFC5", "UFC6"):
-            ready = (t / ".ufc6-input-icons-backup.zip").is_file()
+            ready = (t / ".ufc6-input-icons-backup.zip").is_file() or (t / ".ufc6-input-icons-backup.bin").is_file()
         else:
-            cache = core_ui.cache_dir(g)
+            cache = core_ui._asset_cache_dir(g)
             if g == "UFC2":
                 ready = (cache / "ufc2_backup.json").is_file() and (cache / "ufc2_orig_cz.bin").is_file()
             else:
@@ -288,11 +462,27 @@ class BridgeAPI:
             "installed": installed,
             "backup": self._backup_status(),
             "games": games,
+            "running_games": _find_running_games(),
             "presets": self._presets,
             "controls": {k: core_ui.SHORT_DISPLAY.get(v, v.upper()) for k, v in self._controls.items()},
             "previews": self._build_previews(),
             "busy": self._busy,
         }
+
+    def get_running_games(self) -> list[dict]:
+        return _find_running_games()
+
+    def return_to_game(self, game_id: str | None = None) -> dict:
+        running = _find_running_games()
+        pick = next((r for r in running if game_id and r["game"] == game_id), None) or (running[0] if running else None)
+        if pick and pick.get("hwnd"):
+            _focus_game_hwnd(int(pick["hwnd"]))
+        if self._window:
+            try:
+                self._window.destroy()
+            except Exception:
+                pass
+        return {"ok": True}
 
     def select_game(self, game_id: str) -> dict:
         p = self._known_game_path(game_id)
@@ -536,11 +726,17 @@ class BridgeAPI:
                 })
         return sections
 
-    def install(self, style: str, apply_all: bool) -> dict:
+    def install(self, style: str, apply_all: bool, allow_restart: bool = False) -> dict:
         if self._busy:
             return {"ok": False, "message": "Busy..."}
         if not self._game or not self._target:
             return {"ok": False, "message": "Select a UFC game first."}
+        running = _find_running_games()
+        target_ids = {g for g, _ in core_ui.KNOWN_PATHS if self._known_game_path(g)} if apply_all else {self._game}
+        target_ids.add(self._game)
+        conflicting = [r for r in running if r["game"] in target_ids]
+        if conflicting and not allow_restart:
+            return {"ok": False, "needs_restart": True, "running": conflicting[0]}
         self._busy = True
         game, target, controls = self._game, self._target, dict(self._controls)
         p = self._presets.get(style, {"menus": "white", "moves": "ring"})
@@ -551,7 +747,14 @@ class BridgeAPI:
                 self._window.evaluate_js(f"window.onLog({json.dumps(str(msg))})")
 
         def worker() -> None:
+            relaunch_list: list[tuple[str, str, str]] = []
             try:
+                for rec in conflicting:
+                    _push_log(f"Closing {rec['label']} before patching...")
+                    cmd = _get_process_cmdline(rec.get("pid", 0))
+                    relaunch_list.append((rec["label"], cmd, rec.get("exe", "")))
+                    _close_running_game(rec, _push_log)
+
                 targets: list[tuple[str, Path]] = []
                 if apply_all:
                     seen = set()
@@ -582,6 +785,13 @@ class BridgeAPI:
                     results.append(f"{g}: {res}")
                     self._prefs.setdefault("installed", {})[g] = lbl
                 core_ui.save_prefs(self._prefs)
+                restarted = []
+                for rlbl, cmd, exe in relaunch_list:
+                    _push_log(f"Restarting {rlbl}...")
+                    if _relaunch_game(cmd, exe):
+                        restarted.append(rlbl)
+                if restarted:
+                    results.append(f"Restarted: {', '.join(restarted)}")
                 final = "\n".join(results) if len(results) > 1 else results[0]
                 self._busy = False
                 if self._window:
@@ -662,7 +872,7 @@ HTML = r"""<!DOCTYPE html>
   .seg button.on-switch { background: var(--switch); color: #fff; }
 
   .strip-box { display: flex; justify-content: center; align-items: center; height: 32px; }
-  .strip-box img { max-width: 100%; height: 30px; image-rendering: auto; }
+  .strip-box img { max-width: 100%; max-height: 30px; width: auto; height: auto; object-fit: contain; image-rendering: auto; }
 
   .act-btn { margin-top: auto; width: 100%; border: 0; border-radius: 8px; padding: 9px 10px; font-size: 12.5px; font-weight: 700; color: #fff; cursor: pointer; transition: .15s; }
   .act-btn:hover { filter: brightness(1.1); transform: translateY(-1px); }
@@ -700,6 +910,17 @@ HTML = r"""<!DOCTYPE html>
   .bar-badges { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
   .bk-badge { background: #14221c; border: 1px solid #264d38; color: #6ee698; padding: 3px 9px; border-radius: 99px; font-size: 11px; font-weight: 700; }
   .bk-badge.pending { background: #181c26; border-color: #2c3346; color: #8b94a7; }
+  .run-bar { display: none; align-items: center; justify-content: space-between; gap: 12px; background: linear-gradient(135deg, #2b1d14, #1f1714); border: 1px solid #7c4a1e; border-radius: 9px; padding: 8px 13px; }
+  .run-bar.show { display: flex; }
+  .run-bar-msg { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #ffd08a; font-weight: 600; }
+  .run-dot { width: 8px; height: 8px; border-radius: 50%; background: #f5a623; box-shadow: 0 0 8px #f5a623; flex-shrink: 0; }
+  .run-btn { background: #2e4068; border: 1px solid #4d6bb0; color: #eef4ff; border-radius: 7px; padding: 5px 12px; font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+  .run-btn:hover { background: #3b5387; }
+  .m-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; flex-wrap: wrap; }
+  .m-btn { border: 1px solid var(--border); background: var(--tile); color: var(--fg); border-radius: 7px; padding: 7px 14px; font-size: 12px; font-weight: 700; cursor: pointer; }
+  .m-btn:hover { filter: brightness(1.12); }
+  .m-btn.primary { background: linear-gradient(135deg, #27a261, #1e7f4b); border-color: #2ea869; color: #fff; }
+  .m-btn.ret { background: #2e4068; border-color: #4d6bb0; color: #eef4ff; }
   .spacer { height: 28px; }
 
   /* Modal Overlay */
@@ -717,7 +938,7 @@ HTML = r"""<!DOCTYPE html>
   .msec p { margin: 0; font-size: 12px; color: #d6dceb; line-height: 1.5; white-space: pre-line; }
   .irow { display: flex; align-items: center; gap: 12px; }
   .irow span { width: 175px; flex-shrink: 0; font-size: 11px; font-weight: 700; color: var(--muted); }
-  .irow img { height: 32px; }
+  .irow img { max-width: calc(100% - 190px); max-height: 32px; width: auto; height: auto; object-fit: contain; }
 </style>
 </head>
 <body>
@@ -758,6 +979,11 @@ HTML = r"""<!DOCTYPE html>
         <div class="inst-badge" id="inst-badge"></div>
       </div>
     </div>
+  </div>
+
+  <div class="run-bar" id="run-bar">
+    <div class="run-bar-msg"><span class="run-dot"></span><span id="run-bar-text"></span></div>
+    <button class="run-btn" id="run-ret-btn" onclick="returnToGame()">↩ Cancel &amp; Return to Game</button>
   </div>
 
   <div class="cards" id="cards"></div>
@@ -834,6 +1060,7 @@ function render(st) {
     bk.style.display = "none";
   }
   if (st.version) document.getElementById("ver-tag").textContent = "v" + st.version;
+  renderRunningBar(st.running_games || []);
 
   const psStock = st.presets.ps.menus === "stock" && st.presets.ps.moves === "stock";
   const cardDefs = [
@@ -908,12 +1135,67 @@ function toggleDrawer() {
   document.getElementById("drawer-btn").firstElementChild.innerHTML = drawerOpen ? "▾ &nbsp;Hide Keyboard Mapping" : "▸ &nbsp;Customize Keyboard Mapping (Optional)";
   fitWindow();
 }
-async function doInstall(style) {
+let _runningGames = [];
+let _pendingInstall = null;
+function renderRunningBar(list) {
+  _runningGames = list || [];
+  const bar = document.getElementById("run-bar");
+  const txt = document.getElementById("run-bar-text");
+  const btn = document.getElementById("run-ret-btn");
+  if (!bar) return;
+  if (_runningGames.length > 0) {
+    const primary = _runningGames.find(r => S && r.game === S.game) || _runningGames[0];
+    const names = _runningGames.map(r => r.label).join(", ");
+    const same = S && _runningGames.some(r => r.game === S.game);
+    txt.textContent = same
+      ? `${primary.label} is running — installing icons for ${primary.label} will restart it.`
+      : `${names} is currently running.`;
+    btn.textContent = `↩ Cancel & Return to ${primary.label}`;
+    btn.dataset.game = primary.game;
+    const wasShown = bar.classList.contains("show");
+    bar.classList.add("show");
+    if (!wasShown) fitWindow();
+  } else {
+    const wasShown = bar.classList.contains("show");
+    bar.classList.remove("show");
+    if (wasShown) fitWindow();
+  }
+}
+async function returnToGame(gid) {
+  const target = gid || (document.getElementById("run-ret-btn") && document.getElementById("run-ret-btn").dataset.game) || null;
+  await api().return_to_game(target);
+}
+async function doInstall(style, allowRestart = false) {
   const all = document.getElementById("apply-all").checked;
-  setStatus(`Applying ${style.toUpperCase()}...`);
-  const r = await api().install(style, all);
+  setStatus(allowRestart ? `Closing game and applying ${style.toUpperCase()}...` : `Applying ${style.toUpperCase()}...`);
+  const r = await api().install(style, all, allowRestart);
+  if (r && r.needs_restart && r.running) {
+    _pendingInstall = { style };
+    const lbl = r.running.label || "the game";
+    showModal(
+      `Restart ${lbl} to Apply Icons?`,
+      `<div class="msec"><p><strong>${lbl}</strong> is currently running, so its icon files are locked.<br><br>To apply these controller icons, <strong>${lbl}</strong> will be closed, patched, and restarted automatically.</p>` +
+      `<div class="m-btns">` +
+      `<button class="m-btn" onclick="closeModal()">Cancel</button>` +
+      `<button class="m-btn ret" onclick="returnToGame('${r.running.game}')">↩ Cancel &amp; Return to ${lbl}</button>` +
+      `<button class="m-btn primary" onclick="confirmRestartInstall()">Close, Install &amp; Restart ${lbl}</button>` +
+      `</div></div>`
+    );
+    setStatus(`${lbl} is running — confirm restart or return to game.`);
+    return;
+  }
   if (!r.ok) setStatus(r.message);
 }
+async function confirmRestartInstall() {
+  const p = _pendingInstall;
+  _pendingInstall = null;
+  await closeModal();
+  if (p) await doInstall(p.style, true);
+}
+setInterval(async () => {
+  if (!window.pywebview || !window.pywebview.api || (S && S.busy)) return;
+  try { renderRunningBar(await api().get_running_games()); } catch (_) {}
+}, 2500);
 window.onLog = (m) => setStatus(m);
 window.onInstallDone = (ok, msg, st) => { render(st); setStatus(ok ? msg.split('\n')[0] : `ERROR: ${msg}`); alert((ok ? "Done:\n\n" : "Error:\n\n") + msg); };
 function setStatus(m) { document.getElementById("status-msg").textContent = m; }
@@ -997,12 +1279,23 @@ async function doUpdate() {
   await api().apply_update();
 }
 
-window.addEventListener("pywebviewready", async () => {
-  render(await api().get_state());
-  fitWindow();
-  setStatus("Ready.");
-  api().check_update();
-});
+let _booted = false;
+async function _boot() {
+  if (_booted) return;
+  _booted = true;
+  try {
+    render(await api().get_state());
+    fitWindow();
+    setStatus("Ready.");
+    api().check_update();
+  } catch (err) {
+    const dl = document.getElementById("detect-lbl");
+    if (dl) { dl.textContent = "Detection error: " + (err && err.message ? err.message : String(err)); dl.style.color = "#f56c6c"; }
+    setStatus("Failed to load initial state.");
+  }
+}
+window.addEventListener("pywebviewready", _boot);
+if (window.pywebview && window.pywebview.api) _boot();
 </script>
 </body>
 </html>
