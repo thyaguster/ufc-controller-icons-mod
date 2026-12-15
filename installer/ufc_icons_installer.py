@@ -1278,7 +1278,7 @@ class InstallerApp(tk.Tk if tk else object):
         p4 = "samplegame/ui/kettle_assets/skins/buttons/ps/"
         all_stems = ("digital_one", "digital_two", "digital_four", "digital_three", "left_bumper", "right_bumper", "left_trigger", "right_trigger", "start", "select", "guide")
 
-        add_section("Xbox — KLPS (Authentic EA UFC 2/3 & UFC 4)", [
+        add_section("Xbox — KLPS (Custom icons for UFC 2/3 & UFC 4)", [
             ("MENUS · White (UFC 4/5/6)", grab_gnf(z4_p, p4, ("white/digital_one", "white/digital_two", "white/digital_four", "white/digital_three", "left_bumper", "right_bumper", "left_trigger", "right_trigger", "start", "select", "guide"))),
             ("MENUS · White (UFC 2/3)", grab_gnf(z23_p, p23, ("white/digital_one", "white/digital_two", "white/digital_four", "white/digital_three", "left_bumper", "right_bumper", "left_trigger", "right_trigger", "start", "select", "guide"))),
             ("MENUS · Outline", grab_gnf(z4_p, p4, ("ue_digital_one", "ue_digital_two", "ue_digital_four", "ue_digital_three", "left_bumper", "right_bumper"))),
@@ -1373,7 +1373,7 @@ class InstallerApp(tk.Tk if tk else object):
              "MENUS controls bottom-bar footer prompts, tab switches, and menu buttons. "
              "MOVES controls the controls screen, move list, in-fight hints, and tutorials."),
             ("3. Icon Pack Presets",
-             "• Xbox: KLPS authentic EA Xbox One icons (White / Outline / Color menus × Ring / Disc / White moves) plus Kenney flat vector icons.\n"
+             "• Xbox: Xbox One-style icons made by KLPS (White / Outline / Color menus × Ring / Disc / White moves) plus Kenney flat vector icons.\n"
              "• PlayStation: Stock restores 100% untouched original game files. PS4 brings classic colored X/O/Square/Triangle moves to UFC 6 (PS5). Kenney applies Kenney PlayStation icons.\n"
              "• Switch (Kenney): Nintendo Switch physical layout (B/A/Y/X, L/R/ZL/ZR, +/-) in Solid or Outline style.\n"
              "• Keyboard (Kenney): Crisp double-res Kenney keycaps matched to your actual bindings."),
@@ -1389,8 +1389,8 @@ class InstallerApp(tk.Tk if tk else object):
     def _show_credits(self) -> None:
         self._open_info_dialog("Credits & Acknowledgments", [
             ("KLPS Xbox Icon Packs",
-             "Authentic EA Sports UFC 2/3 and UFC 4 Xbox One GNF button icon packs (ufc23_xbox_gnf.zip & ufc4_xbox_gnf.zip), "
-             "providing native EA Xbox typography, rings, dark discs, and bumper/trigger artwork."),
+             "Xbox One-style button icon packs for UFC 2/3 and UFC 4, made by KLPS (ufc23_xbox_gnf.zip & ufc4_xbox_gnf.zip), "
+             "providing Xbox typography, rings, dark discs, and bumper/trigger artwork."),
             ("Kenney — Input Prompts v1.5 (CC0 1.0)",
              "Keyboard & Mouse, Xbox Series, PlayStation Series, and Nintendo Switch double-resolution prompt icons by Kenney (kenney.nl), "
              "licensed under Creative Commons Zero (CC0 1.0 Universal)."),

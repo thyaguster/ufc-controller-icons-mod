@@ -672,7 +672,7 @@ class BridgeAPI:
 
         sections = [
             {
-                "title": "Xbox — KLPS (Authentic EA UFC 2/3 & UFC 4)",
+                "title": "Xbox — KLPS (Custom icons for UFC 2/3 & UFC 4)",
                 "rows": [
                     ("MENUS · White (UFC 4/5/6)", strip(_grab_gnf(self._z4_p, p4, ("white/digital_one", "white/digital_two", "white/digital_four", "white/digital_three", "left_bumper", "right_bumper", "left_trigger", "right_trigger", "start", "select", "guide")))),
                     ("MENUS · White (UFC 2/3)", strip(_grab_gnf(self._z23_p, p23, ("white/digital_one", "white/digital_two", "white/digital_four", "white/digital_three", "left_bumper", "right_bumper", "left_trigger", "right_trigger", "start", "select", "guide")))),
@@ -1254,13 +1254,13 @@ function openHelp() {
   showModal("Help & Tips", [
     ["1. Quick Start", "Pick UFC 2, UFC 3, UFC 4, UFC 5, or UFC 6 at the top (or click Browse Folder...). Choose your MENUS and MOVES presets on any card, preview them live, and click Install. Enable 'Apply to all detected UFC games' to patch all detected games in one click."],
     ["2. MENUS vs MOVES", "MENUS controls bottom-bar footer prompts, tab switches, and menu buttons. MOVES controls the controls screen, move list, in-fight hints, and tutorials."],
-    ["3. Icon Pack Presets", "• Xbox: KLPS authentic EA Xbox One icons (White / Outline / Color menus × Ring / Disc / White moves) plus Kenney flat vector icons.\n• PlayStation: Stock restores 100% untouched original game files. PS4 brings classic colored X/O/Square/Triangle icons to UFC 5 & UFC 6. Kenney applies Kenney PlayStation icons.\n• Switch (Kenney): Nintendo Switch physical layout (B/A/Y/X, L/R/ZL/ZR, +/-) in Solid or Outline.\n• Keyboard (Kenney): Crisp double-res Kenney keycaps matched to your live bindings."],
+    ["3. Icon Pack Presets", "• Xbox: Xbox One-style icons made by KLPS (White / Outline / Color menus × Ring / Disc / White moves) plus Kenney flat vector icons.\n• PlayStation: Stock restores 100% untouched original game files. PS4 brings classic colored X/O/Square/Triangle icons to UFC 5 & UFC 6. Kenney applies Kenney PlayStation icons.\n• Switch (Kenney): Nintendo Switch physical layout (B/A/Y/X, L/R/ZL/ZR, +/-) in Solid or Outline.\n• Keyboard (Kenney): Crisp double-res Kenney keycaps matched to your live bindings."],
     ["4. Safety & Backups", "Always close the game before installing or restoring. Original game data is backed up automatically. To revert anytime, select PlayStation (Stock / Stock) and click Restore PlayStation."],
   ].map(([h,t]) => `<div class="msec"><h3>${h}</h3><p>${t}</p></div>`).join(""));
 }
 function openCredits() {
   showModal("Credits & Acknowledgments", [
-    ["KLPS Xbox Icon Packs", "Authentic EA Sports UFC 2/3 and UFC 4 Xbox One GNF button icon packs."],
+    ["KLPS Xbox Icon Packs", "Xbox One-style button icon packs for UFC 2/3 and UFC 4, made by KLPS."],
     ["Kenney — Input Prompts v1.5 (CC0 1.0)", "Keyboard & Mouse, Xbox Series, PlayStation Series, and Nintendo Switch double-resolution prompt icons by Kenney (kenney.nl)."],
     ["Typography", "Barlow Condensed Bold (SIL Open Font License)."],
     ["Community & Ecosystem", "Built for the Parsectagon / Portheon / SacredFire / Kyty UFC emulation community."],

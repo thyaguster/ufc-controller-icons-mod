@@ -57,7 +57,7 @@ A standalone, 100% reversible controller & keyboard button prompt installer for 
 ## Features
 
 - **Mix-and-Match `MENUS` & `MOVES` Presets:**
-  - **Xbox:** Authentic KLPS EA Xbox One icons (`White`, `Outline`, `Color` menus × `Ring`, `Disc`, `White` moves) + **Kenney** flat vector Xbox icons.
+  - **Xbox:** Xbox One-style icons made by KLPS (`White`, `Outline`, `Color` menus × `Ring`, `Disc`, `White` moves) + **Kenney** flat vector Xbox icons.
   - **PlayStation:** `Stock` (clean restore), `PS4` (authentic colored EA PS4 buttons for UFC 5 & UFC 6), `Kenney White`, and `Kenney Color`.
   - **Nintendo Switch (Kenney):** Physical Switch layout (`B / A / Y / X`, `L / R / ZL / ZR`, `+ / -`, `Home`) in `Solid` or `Outline`.
   - **Keyboard (Kenney):** Crisp double-resolution Kenney keycaps that update live as you remap keys.
@@ -76,7 +76,7 @@ The standalone executable is written to `dist\UFC_Controller_Icons_Mod_WebView2.
 
 ## Credits & Licenses
 
-- **KLPS** — Authentic EA Sports UFC 2/3 & UFC 4 Xbox One GNF button icon packs.
+- **KLPS** — Creator of the Xbox One-style button icon packs for UFC 2/3 & UFC 4.
 - **Kenney ([kenney.nl](https://kenney.nl))** — Input Prompts v1.5 (Keyboard & Mouse, Xbox Series, PlayStation Series, Nintendo Switch), licensed under **CC0 1.0 Universal**.
 - **Barlow Condensed** — SIL Open Font License.
 - **Parsectagon / Portheon / SacredFire / Kyty Community** — [Join the Discord](https://discord.gg/a84pBw2Ff).
