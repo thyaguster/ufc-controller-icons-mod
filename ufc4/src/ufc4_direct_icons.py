@@ -116,7 +116,9 @@ def _fit_gnf_rgba(raw_gnf: bytes, width: int, height: int) -> bytes:
 
 
 def prepare(archive: Path, manifest: Path, output: Path, bindings_path: Path | None = None,
-            xbox_menus: str = "white", xbox_moves: str = "ring", gamepad_family: str = "xbox") -> int:
+            xbox_menus: str = "white", xbox_moves: str = "ring", gamepad_family: str = "xbox",
+            keyboard_theme: str = "kenney", keyboard_menus_theme: str | None = None,
+            keyboard_moves_theme: str | None = None) -> int:
     """Build a validated original and two variants from the player's archive."""
     map_file = output / f"{PREFIX}map.json"
     if map_file.exists():
@@ -180,10 +182,11 @@ def prepare(archive: Path, manifest: Path, output: Path, bindings_path: Path | N
         original = prior["ps"][cursor:cursor+size] if prior else data[offset:offset+size]
         width, height = dimensions(original)
         desc = descriptor(name.removesuffix(".gnf"))
-        keyboard = replace_image(original, render(width, height, desc, bindings), separate_alpha=True)
+        is_menu = name.startswith(("white/", "ue_"))
+        kb_t = (keyboard_menus_theme or keyboard_theme) if is_menu else (keyboard_moves_theme or keyboard_theme)
+        keyboard = replace_image(original, render(width, height, desc, bindings, theme=kb_t), separate_alpha=True)
         stem = name.rsplit("/", 1)[-1].removesuffix(".gnf").removesuffix("_hold").removeprefix("ue_")
         is_face = stem in ("digital_one", "digital_two", "digital_three", "digital_four")
-        is_menu = name.startswith(("white/", "ue_"))
         ground_stick = name in ("text_ground_game_hud/las.gnf", "text_ground_game_hud/ras.gnf")
 
         if gamepad_family == "switch":

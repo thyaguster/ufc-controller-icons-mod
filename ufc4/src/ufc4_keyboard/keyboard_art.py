@@ -1,5 +1,6 @@
 """Original monochrome keycaps and conservative PS5 BC3 encoding."""
 from __future__ import annotations
+from collections import deque
 import functools
 import math
 from pathlib import Path
@@ -82,19 +83,160 @@ def _kenney_pack():
     return {}
 
 
-def _kenney_filename(value):
+_DK = (24, 22, 32)
+_WH = (248, 248, 252)
+
+KB_COLORS = (
+    ("white",    "White",    None,            _DK, None),
+    ("pink",     "Pink",     (236, 114, 208), _DK, None),
+    ("mint",     "Mint",     (64, 228, 196),  _DK, None),
+    ("coral",    "Coral",    (244, 102, 128), _DK, _DK),
+    ("gold",     "Gold",     (248, 196, 84),  _DK, None),
+    ("cyan",     "Cyan",     (56, 198, 244),  _DK, None),
+    ("orange",   "Orange",   (245, 138, 66),  _DK, None),
+    ("lavender", "Lavender", (172, 130, 248), _DK, None),
+    ("indigo",   "Indigo",   (93, 120, 230),  _WH, None),
+    ("lime",     "Lime",     (142, 232, 84),  _DK, None),
+    ("peach",    "Peach",    (248, 178, 138), _DK, None),
+    ("cream",    "Cream",    (239, 230, 213), _DK, None),
+    ("crimson",  "Crimson",  (214, 60, 84),   _WH, _DK),
+    ("teal",     "Teal",     (28, 128, 120),  _WH, None),
+    ("slate",    "Slate",    (78, 94, 124),   _WH, None),
+    ("dark",     "Dark",     (44, 42, 56),    _WH, None),
+)
+
+_KB_COLOR_MAP = {cid: (cap, sym, mhl) for cid, _, cap, sym, mhl in KB_COLORS}
+
+
+def is_valid_color(color):
+    c = str(color or "white").strip().lower()
+    return c in _KB_COLOR_MAP
+
+
+def resolve_color(color):
+    c = str(color or "white").strip().lower()
+    return _KB_COLOR_MAP.get(c, (None, _DK, None))
+
+
+def parse_kb_theme(theme):
+    raw = str(theme or "icons").strip().lower()
+    if ":" in raw:
+        m, c = raw.split(":", 1)
+        return ("text" if m in ("text", "pc", "letters") else "icons", c if is_valid_color(c) else "white")
+    if raw in ("keyboard-pc", "keyboard-auto", "keyboard-white", "text", "letters"):
+        return ("text", "white")
+    if raw in ("keyboard-icons", "icons", "kenney", ""):
+        return ("icons", "white")
+    if raw in ("keyboard-pink", "pink"):
+        return ("icons", "pink")
+    if raw in ("keyboard-mint", "mint"):
+        return ("icons", "mint")
+    if raw.startswith("keyboard-pc-"):
+        c = raw[len("keyboard-pc-"):]
+        return ("text", c if is_valid_color(c) else "white")
+    if raw.startswith("keyboard-icons-"):
+        c = raw[len("keyboard-icons-"):]
+        return ("icons", c if is_valid_color(c) else "white")
+    if is_valid_color(raw):
+        return ("icons", raw)
+    return ("icons", "white")
+
+
+def kb_pack_id(mode="text", color="white"):
+    base = "keyboard-icons" if str(mode or "text").lower() == "icons" else "keyboard-pc"
+    c = str(color or "white").lower()
+    return base if (not c or c == "white") else f"{base}-{c}"
+
+
+def recolor_sprite(src, cap_color, sym_color, is_mouse=False, mouse_highlight=None):
+    """Recolor a white Kenney sprite using BFS flood-fill for interior symbol cutouts."""
+    Image, _, _ = pillow()
+    w, h = src.size
+    data = src.tobytes()
+    out = bytearray(w * h * 4)
+    cr, cg, cb = cap_color
+    sr, sg, sb = sym_color
+    if is_mouse:
+        for i in range(0, len(data), 4):
+            a = data[i + 3]
+            if a < 16:
+                continue
+            r, g, b = data[i], data[i + 1], data[i + 2]
+            if r > 170 and g < 110 and b < 110:
+                if mouse_highlight is None:
+                    out[i:i + 4] = data[i:i + 4]
+                else:
+                    out[i], out[i + 1], out[i + 2], out[i + 3] = mouse_highlight[0], mouse_highlight[1], mouse_highlight[2], a
+            else:
+                out[i], out[i + 1], out[i + 2], out[i + 3] = cr, cg, cb, a
+        return Image.frombytes("RGBA", (w, h), bytes(out))
+
+    ext = bytearray(w * h)
+    q = deque()
+    for x in range(w):
+        if data[x * 4 + 3] < 40 and not ext[x]:
+            ext[x] = 1
+            q.append((x, 0))
+        idx_bot = (h - 1) * w + x
+        if data[idx_bot * 4 + 3] < 40 and not ext[idx_bot]:
+            ext[idx_bot] = 1
+            q.append((x, h - 1))
+    for y in range(h):
+        idx_l = y * w
+        if data[idx_l * 4 + 3] < 40 and not ext[idx_l]:
+            ext[idx_l] = 1
+            q.append((0, y))
+        idx_r = y * w + (w - 1)
+        if data[idx_r * 4 + 3] < 40 and not ext[idx_r]:
+            ext[idx_r] = 1
+            q.append((w - 1, y))
+    while q:
+        px, py = q.popleft()
+        for nx, ny in ((px + 1, py), (px - 1, py), (px, py + 1), (px, py - 1)):
+            if 0 <= nx < w and 0 <= ny < h:
+                nidx = ny * w + nx
+                if not ext[nidx] and data[nidx * 4 + 3] < 40:
+                    ext[nidx] = 1
+                    q.append((nx, ny))
+
+    for y in range(h):
+        row_off = y * w
+        for x in range(w):
+            idx = row_off + x
+            if ext[idx]:
+                continue
+            pi = idx * 4
+            a = data[pi + 3]
+            if (x == 0 or x == w - 1 or y == 0 or y == h - 1 or
+                    ext[idx - 1] or ext[idx + 1] or ext[idx - w] or ext[idx + w]):
+                out[pi], out[pi + 1], out[pi + 2], out[pi + 3] = cr, cg, cb, a
+            elif a < 128:
+                out[pi], out[pi + 1], out[pi + 2], out[pi + 3] = sr, sg, sb, 255
+            else:
+                t = a / 255.0
+                out[pi] = int(cr * t + sr * (1.0 - t))
+                out[pi + 1] = int(cg * t + sg * (1.0 - t))
+                out[pi + 2] = int(cb * t + sb * (1.0 - t))
+                out[pi + 3] = 255
+    return Image.frombytes("RGBA", (w, h), bytes(out))
+
+
+def _kenney_filename(value, mode='icons'):
     if not value:
         return None
+    use_text = (mode == 'text')
     direct = {
-        'Space': 'keyboard_space_icon.png',
-        'Left Shift': 'keyboard_shift_icon.png', 'Right Shift': 'keyboard_shift_icon.png',
-        'Return': 'keyboard_return.png', 'Return2': 'keyboard_return.png',
-        'Tab': 'keyboard_tab_icon.png',
-        'Backspace': 'keyboard_backspace_icon.png',
+        'Space': 'keyboard_space.png' if use_text else 'keyboard_space_icon.png',
+        'Left Shift': 'keyboard_shift.png' if use_text else 'keyboard_shift_icon.png',
+        'Right Shift': 'keyboard_shift.png' if use_text else 'keyboard_shift_icon.png',
+        'Return': 'keyboard_enter.png' if use_text else 'keyboard_return.png',
+        'Return2': 'keyboard_enter.png' if use_text else 'keyboard_return.png',
+        'Tab': 'keyboard_tab.png' if use_text else 'keyboard_tab_icon.png',
+        'Backspace': 'keyboard_backspace.png' if use_text else 'keyboard_backspace_icon.png',
         'Escape': 'keyboard_escape.png',
         'Left Ctrl': 'keyboard_ctrl.png', 'Right Ctrl': 'keyboard_ctrl.png',
         'Left Alt': 'keyboard_alt.png', 'Right Alt': 'keyboard_alt.png',
-        'CapsLock': 'keyboard_capslock_icon.png',
+        'CapsLock': 'keyboard_capslock.png' if use_text else 'keyboard_capslock_icon.png',
         'Up': 'keyboard_arrow_up.png', 'Down': 'keyboard_arrow_down.png',
         'Left': 'keyboard_arrow_left.png', 'Right': 'keyboard_arrow_right.png',
         'Mouse:Left': 'mouse_left.png', 'Mouse:Right': 'mouse_right.png',
@@ -111,8 +253,8 @@ def _kenney_filename(value):
     return None
 
 
-@functools.lru_cache(maxsize=256)
-def _kenney_image(filename, state='normal'):
+@functools.lru_cache(maxsize=512)
+def _kenney_image(filename, state='normal', color='white'):
     import io
     pack = _kenney_pack()
     raw = pack.get(filename)
@@ -123,18 +265,28 @@ def _kenney_image(filename, state='normal'):
     bb = im.getchannel('A').point(lambda v: 255 if v > 15 else 0).getbbox()
     if bb:
         im = im.crop(bb)
-    if state != 'normal':
+    cap_rgb, sym_rgb, mouse_hl = resolve_color(color)
+    is_mouse = filename.startswith('mouse_')
+    if cap_rgb is not None:
+        if state != 'normal':
+            cap_rgb, sym_rgb = sym_rgb, cap_rgb
+        im = recolor_sprite(im, cap_rgb, sym_rgb, is_mouse=is_mouse, mouse_highlight=mouse_hl)
+    elif state != 'normal':
         r, g, b, a = im.split()
         inv = lambda ch: ch.point(lambda v: 255 - v)
         im = Image.merge('RGBA', (inv(r), inv(g), inv(b), a))
     return im
 
 
-def _cap(size,value,state,unit=None):
+KEYBOARD_THEMES = tuple(f"{m}:{c}" for m in ("text", "icons") for c, *_ in KB_COLORS)
+
+
+def _cap(size,value,state,unit=None,theme='icons'):
     Image,ImageDraw,ImageFont=pillow()
+    mode,color=parse_kb_theme(theme)
     w,h=size;im=Image.new('RGBA',(w,h));draw=ImageDraw.Draw(im)
-    kf=_kenney_filename(value)
-    spr=_kenney_image(kf,state) if kf else None
+    kf=_kenney_filename(value,mode)
+    spr=_kenney_image(kf,state,color) if kf else None
     if spr is not None:
         from PIL import ImageFilter
         max_h=min(h,unit) if unit is not None else min(h,max(w,round(w*1.05)))
@@ -152,8 +304,12 @@ def _cap(size,value,state,unit=None):
     else:
         cw=w;ch=min(h,max(w,round(w*1.05)))
     cx=(w-cw)//2;cy=(h-ch)//2
-    ink=(36,36,36,255) if state=='normal' else (250,250,250,255)
-    face=(250,250,250,255) if state=='normal' else (36,36,36,255)
+    cap_rgb,sym_rgb,_=resolve_color(color)
+    if cap_rgb is not None:
+        face=(*cap_rgb,255);ink=(*sym_rgb,255)
+    else:
+        face,ink=(250,250,250,255),(36,36,36,255)
+    if state!='normal': face,ink=ink,face
     edge=max(1,ch//24);pad=max(1,ch//20)
     draw.rounded_rectangle((cx+pad,cy+pad,cx+cw-pad-1,cy+ch-pad-1),radius=max(2,ch//8),fill=face,
                            outline=ink if state!='normal' else None,width=edge)
@@ -186,19 +342,20 @@ def _cap(size,value,state,unit=None):
 
 
 @functools.lru_cache(maxsize=768)
-def _render(width,height,controls,layout,values,state):
+def _render(width,height,controls,layout,values,state,theme='kenney'):
     Image,_,_=pillow();factor=4
     w,h=width*factor,height*factor
     image=Image.new('RGBA',(w,h))
     if len(controls)==1:
         unit=round(min(width,height)*.56*factor) if min(width,height)>=96 else round(26*factor)
-        image.alpha_composite(_cap((w,h),values[0],state,unit=unit))
+        image.alpha_composite(_cap((w,h),values[0],state,unit=unit,theme=theme))
     elif set(values)<={'Up','Down','Left','Right'} and _kenney_pack():
         vset=set(values)
         cname=('keyboard_arrows_all.png' if len(vset)>=3 else
                'keyboard_arrows_horizontal.png' if vset=={'Left','Right'} else
                'keyboard_arrows_vertical.png' if vset=={'Up','Down'} else 'keyboard_arrows_all.png')
-        spr=_kenney_image(cname,state)
+        _,color=parse_kb_theme(theme)
+        spr=_kenney_image(cname,state,color)
         if spr is not None:
             max_h=round(min(w,h)*.85) if min(width,height)>=96 else min(h,round(30*factor))
             sc=min(w/spr.width,max_h/spr.height)
@@ -213,17 +370,19 @@ def _render(width,height,controls,layout,values,state):
                  'Down':(ox+cell+gap,oy+cell+gap),'Right':(ox+2*(cell+gap),oy+cell+gap)}
         for control,value in zip(controls,values):
             direction=next((d for d in ('Up','Down','Left','Right') if control.endswith(d)),None)
-            image.alpha_composite(_cap((cell,cell),value,state),pos_map[direction])
+            image.alpha_composite(_cap((cell,cell),value,state,theme=theme),pos_map[direction])
     else:
         gap=max(2,w//30);cw=max(1,(w-gap*(len(controls)-1))//len(controls));ch=min(h,cw)
-        for i,value in enumerate(values):image.alpha_composite(_cap((cw,ch),value,state),(i*(cw+gap),(h-ch)//2))
+        for i,value in enumerate(values):image.alpha_composite(_cap((cw,ch),value,state,theme=theme),(i*(cw+gap),(h-ch)//2))
     return image.resize((width,height),Image.Resampling.LANCZOS).tobytes()
 
 
-def render(width,height,desc,bindings,state='normal'):
+def render(width,height,desc,bindings,state='normal',theme='icons'):
+    mode,color=parse_kb_theme(theme)
+    norm=f'{mode}:{color}'
     check(0<width<=1024 and 0<height<=1024,'Unsupported icon dimensions.')
     controls=tuple(desc['controls']);values=tuple(bindings.controls.get(c) for c in controls)
-    return _render(width,height,controls,desc['layout'],values,state)
+    return _render(width,height,controls,desc['layout'],values,state,norm)
 
 
 def bc3_block(pixels):
@@ -259,18 +418,59 @@ def _swizzle(width,height,length):
     return result
 
 
-def texture(original,info,bindings):
+def bc3_color_block(pixels):
+    """Encode one 4x4 RGBA block into BC3 with per-block RGB565 endpoints."""
+    alphas=[p[3] for p in pixels];a0=max(alphas);a1=min(alphas)
+    if a0==a1:a1=0 if a0 else 255
+    ap=[a0,a1]
+    if a0>a1:ap += [((7-i)*a0+i*a1)//7 for i in range(1,7)]
+    else:ap += [((5-i)*a0+i*a1)//5 for i in range(1,5)]+[0,255]
+    ai=sum(min(range(8),key=lambda k:abs(ap[k]-a))<<(3*i) for i,a in enumerate(alphas))
+    vis=[p for p in pixels if p[3]>=16] or [(0,0,0,0)]
+    p=min(vis,key=lambda c:c[0]+c[1]+c[2]);q=max(vis,key=lambda c:c[0]+c[1]+c[2])
+    def to565(rgb):
+        return ((rgb[0]>>3)<<11)|((rgb[1]>>2)<<5)|(rgb[2]>>3)
+    def from565(v):
+        r=(v>>11)&31;g=(v>>5)&63;b=v&31
+        return ((r<<3)|(r>>2),(g<<2)|(g>>4),(b<<3)|(b>>2))
+    c0,c1=to565(q),to565(p)
+    if c0<c1:c0,c1=c1,c0
+    if c0==c1:
+        return bytes((a0,a1))+ai.to_bytes(6,'little')+struct.pack('<HHI',c0,c1,0)
+    rgb0,rgb1=from565(c0),from565(c1)
+    pal=[rgb0,rgb1,tuple((2*a+b+1)//3 for a,b in zip(rgb0,rgb1)),tuple((a+2*b+1)//3 for a,b in zip(rgb0,rgb1))]
+    ci=sum((min(range(4),key=lambda k:sum((pix[c]-pal[k][c])**2 for c in range(3))) if pix[3]>=16 else 0)<<(2*i) for i,pix in enumerate(pixels))
+    return bytes((a0,a1))+ai.to_bytes(6,'little')+struct.pack('<HHI',c0,c1,ci)
+
+
+def encode_rgba_bc3(original,width,height,rgba):
+    """Encode an RGBA byte buffer into a PS5 swizzled BC3 texture."""
     from patcher_core import unframe
     raw,frames=unframe(original)
+    pixels=[tuple(rgba[i:i+4]) for i in range(0,len(rgba),4)]
+    transparent=bc3_color_block([(0,0,0,0)]*16)
+    output=bytearray(transparent*(len(raw)//16))
+    for x,y,offset in _swizzle(width,height,len(raw)):
+        block=[pixels[(y*4+dy)*width+x*4+dx] for dy in range(4) for dx in range(4)]
+        output[offset:offset+16]=bc3_color_block(block)
+    result=bytearray(original)
+    for stored,plain,length in frames:result[stored:stored+length]=output[plain:plain+length]
+    return bytes(result)
+
+
+def texture(original,info,bindings,theme='icons'):
+    from patcher_core import unframe
+    _,color=parse_kb_theme(theme)
+    raw,frames=unframe(original)
     w,h=info['width'],info['height']
-    rgba=render(w,h,info['descriptor'],bindings,info.get('state','normal'))
+    rgba=render(w,h,info['descriptor'],bindings,info.get('state','normal'),theme)
     pixels=[tuple(rgba[i:i+4]) for i in range(0,len(rgba),4)]
     # Alpha zero blocks are explicitly transparent in the padded allocation.
     transparent=bc3_block([(0,0,0,0)]*16)
     output=bytearray(transparent*(len(raw)//16))
     for x,y,offset in _swizzle(w,h,len(raw)):
         block=[pixels[(y*4+dy)*w+x*4+dx] for dy in range(4) for dx in range(4)]
-        output[offset:offset+16]=bc3_block(block)
+        output[offset:offset+16]=(bc3_color_block(block) if color!='white' else bc3_block(block))
     result=bytearray(original)
     for stored,plain,length in frames:result[stored:stored+length]=output[plain:plain+length]
     return bytes(result)

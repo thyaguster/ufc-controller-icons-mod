@@ -19,7 +19,8 @@ A standalone, 100% reversible controller & keyboard button prompt installer for 
 4. **Choose your `MENUS` and `MOVES` presets** on the **Xbox**, **PlayStation**, **Switch (Kenney)**, or **Keyboard (Kenney)** card and preview them live.
    - For **Keyboard**, expand **Customize Keyboard Mapping (Optional)** to rebind any key — bindings save automatically to `bbport.ini` (SacredFire) and `UFC6.ini` (Kyty).
 5. **Click Install** and launch the game!
-   - **To revert anytime:** Select **PlayStation** (`Stock` / `Stock`) and click **Restore PlayStation** — your verified original files are restored 100% bit-for-bit.
+   - **Replacing another icon mod in UFC 5/6?** Enable **Replace existing modifications** and confirm. The installer backs up the current icons before replacing compatible modifications.
+   - **To revert anytime:** Select **PlayStation** (`Stock` / `Stock`) and click **Restore PlayStation** (or **Restore Previous Icons**) — the saved icons are restored bit-for-bit. If you enabled replacement, this returns to the previous mod state rather than missing stock files.
 
 ---
 
@@ -58,9 +59,10 @@ A standalone, 100% reversible controller & keyboard button prompt installer for 
 
 - **Mix-and-Match `MENUS` & `MOVES` Presets:**
   - **Xbox:** Xbox One-style icons made by KLPS (`White`, `Outline`, `Color` menus × `Ring`, `Disc`, `White` moves) + **Kenney** flat vector Xbox icons.
-  - **PlayStation:** `Stock` (clean restore), `PS4` (authentic colored EA PS4 buttons for UFC 5 & UFC 6), `Kenney White`, and `Kenney Color`.
+  - **PlayStation:** `Stock` (restore saved icons), `PS4` (authentic colored EA PS4 buttons for UFC 5 & UFC 6), `Kenney White`, and `Kenney Color`.
   - **Nintendo Switch (Kenney):** Physical Switch layout (`B / A / Y / X`, `L / R / ZL / ZR`, `+ / -`, `Home`) in `Solid` or `Outline`.
-  - **Keyboard (Kenney):** Crisp double-resolution Kenney keycaps that update live as you remap keys.
+  - **Keyboard + Mouse:** Choose **Text** or **Icons** independently for menus and moves, across **16 keycap colors**, including Mint and Pink. Previews update live as you remap keys.
+- **Replace Existing Modifications (UFC 5/6):** Optional, off by default. Save the current icon state before replacing compatible mods, with rollback and Restore Previous Icons. Unsupported game layouts, incompatible source assets and corrupt backups still stop before archive writes.
 - **100% Reversible & Safe:** Automatic verified backups before any write (`%LOCALAPPDATA%\UFCButtonIconsInstaller` for UFC 2/3/4, `.ufc6-input-icons-backup.zip` for UFC 5/6).
 
 ## Building from Source

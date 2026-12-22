@@ -246,7 +246,7 @@ def swf_symbols(data):
     return symbols
 
 
-def patch_flash(original, operation):
+def patch_flash(original, operation, *, allow_modified=False):
     payload, frames = unframe(original)
     before = decode_swf(payload)
     after = bytearray(before)
@@ -262,7 +262,7 @@ def patch_flash(original, operation):
             struct.pack_into('<H', after, xbox[1], character)
             count += 1
     check(count == operation['pairs'], 'Unexpected controller symbol count.')
-    check(sha256(after) == operation['decoded_sha256'], 'UI symbol transformation did not match the supported build.')
+    check(allow_modified or sha256(after) == operation['decoded_sha256'], 'UI symbol transformation did not match the supported build.')
     for kind, pos, size in swf_tags(before):
         if kind != 76:
             check(before[pos:pos + size] == after[pos:pos + size], 'Unexpected ActionScript/graphics change.')
@@ -290,7 +290,7 @@ def paths_for(profile):
     return paths
 
 
-def make_plan(files, profile, log=lambda text: None):
+def make_plan(files, profile, log=lambda text: None, *, allow_modified=False):
     originals = {}
     known_installed = 0
     for e in profile['entries']:
@@ -300,10 +300,10 @@ def make_plan(files, profile, log=lambda text: None):
             pass
         elif digest == e['known_installed_sha256']:
             known_installed += 1
-        else:
+        elif not allow_modified:
             check(False, f"Unsupported or modified game data: {e['path']} at offset {e['offset']}. No changes were made.")
         originals[e['id']] = data
-    if known_installed:
+    if known_installed and not allow_modified:
         raise PatchError('An earlier copy of this mod is present without this installer\'s backup. '
                          'Restore it with the previous installer first, then install this release.')
     results = {}
@@ -336,7 +336,8 @@ def make_plan(files, profile, log=lambda text: None):
             new = hashlib.sha1(result(op['entry'])).digest()
         elif kind == 'flash':
             log(f"Building {op['pairs']} Flash button mappings from local assets...")
-            new = patch_flash(old, op)
+            # A recognized Xbox symbol map is already swapped.
+            new = old if allow_modified and sha256(old) == e['known_installed_sha256'] else patch_flash(old, op, allow_modified=allow_modified)
         else:
             raise PatchError('Unknown patch operation.')
         check(len(new) == e['length'], 'Generated patch changed an archive range size.')

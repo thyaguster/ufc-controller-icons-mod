@@ -137,7 +137,7 @@ def _patch_footer_buttons(plain: bytearray, include_select: bool = True,
         _write_bitmap(plain, target_pos, target_size, canvas)
 
 
-def keyboard_art(original: bytes, bindings_path: pathlib.Path | None = None) -> bytes:
+def keyboard_art(original: bytes, bindings_path: pathlib.Path | None = None, theme: str = "kenney") -> bytes:
     """Use the overlay's existing keycap renderer inside UFC 4's Flash bitmaps."""
     sys.path.insert(0, str(pathlib.Path(__file__).with_name("ufc4_keyboard")))
     from keyboard_bindings import load_bbport
@@ -150,7 +150,7 @@ def keyboard_art(original: bytes, bindings_path: pathlib.Path | None = None) -> 
     mapped = library_map(decode_swf(original))
     if len(mapped) != 93:
         raise ValueError("UFC 4 keyboard bitmap inventory changed")
-    result = patch(frame + original, load_bbport(bindings_path), len(mapped))[8:]
+    result = patch(frame + original, load_bbport(bindings_path), len(mapped), theme=theme)[8:]
     if len(result) != ART_SIZE or result[:8] != original[:8]:
         raise ValueError("Keyboard button-art patch failed verification")
     return result
@@ -422,7 +422,7 @@ def gamepad_swf_art(original: bytes, family: str = "xbox", menus_preset: str = "
 
 def prepare(archive: pathlib.Path, output: pathlib.Path,
             bindings_path: pathlib.Path | None = None,
-            gamepad_family: str = "xbox", menus_preset: str = "white") -> None:
+            gamepad_family: str = "xbox", menus_preset: str = "white", keyboard_theme: str = "kenney") -> None:
     with archive.open("rb") as stream:
         stream.seek(ART_OFFSET)
         current = stream.read(ART_SIZE)
@@ -439,7 +439,7 @@ def prepare(archive: pathlib.Path, output: pathlib.Path,
         if hashlib.sha256(original).hexdigest() != ORIGINAL_SHA256:
             raise ValueError("Prepared button artwork failed validation")
         previous_keyboard = keyboard_file.read_bytes() if keyboard_file.exists() else None
-        keyboard = keyboard_art(original, bindings_path)
+        keyboard = keyboard_art(original, bindings_path, keyboard_theme)
         if current not in (original, legacy_xbox, prior_xbox, prior_binary_select, prior_stock_xbox, previous_xbox, xbox, keyboard, previous_keyboard):
             raise ValueError("Archive button art changed; refusing to overwrite it")
         output.mkdir(parents=True, exist_ok=True)
@@ -461,7 +461,7 @@ def prepare(archive: pathlib.Path, output: pathlib.Path,
     if hashlib.sha256(original).hexdigest() != ORIGINAL_SHA256:
         raise ValueError("UFC 4 archive version is not supported for button icons")
     xbox = gamepad_swf_art(original, gamepad_family, menus_preset)
-    keyboard = keyboard_art(original, bindings_path)
+    keyboard = keyboard_art(original, bindings_path, keyboard_theme)
     output.mkdir(parents=True, exist_ok=True)
     ps_file.write_bytes(original)
     xbox_file.write_bytes(xbox)

@@ -344,7 +344,7 @@ def build_swf_gamepad(original: bytes, family: str = "xbox", menus_preset: str =
         return build_swf_xbox(original) if family == "xbox" else original
 
 
-def build_swf_keyboard(original: bytes, bindings_path: Path | None) -> bytes:
+def build_swf_keyboard(original: bytes, bindings_path: Path | None, keyboard_theme: str = "icons") -> bytes:
     """Render monochrome keyboard keycaps into UFC 3's tin.swf button bitmaps."""
     plain = _decompress_cws(original)
     defs = _swf_defs(plain)
@@ -376,7 +376,7 @@ def build_swf_keyboard(original: bytes, bindings_path: Path | None) -> bytes:
             continue
         desc, state = mapping[cid]
         w, h = struct.unpack_from("<HH", plain, pos + 3)
-        rgba = render_keycap(w, h, desc, bindings, state)
+        rgba = render_keycap(w, h, desc, bindings, state, theme=keyboard_theme)
         comp = None
         for alpha_levels, shades in (
             (8, (36, 107, 179, 250)),
@@ -504,7 +504,9 @@ def _load_klps_xbox_gnfs() -> dict[str, bytes]:
 
 
 def prepare(databigs_dir: Path, output: Path, bindings_path: Path | None = None,
-            xbox_menus: str = "white", xbox_moves: str = "ring", gamepad_family: str = "xbox") -> dict[str, int]:
+            xbox_menus: str = "white", xbox_moves: str = "ring", gamepad_family: str = "xbox",
+            keyboard_theme: str = "icons", keyboard_menus_theme: str | None = None,
+            keyboard_moves_theme: str | None = None) -> dict[str, int]:
     """Prepare PS, Xbox, and Keyboard button assets for UFC 3 without altering unknown data."""
     patch_big = databigs_dir / "patch_inxp900.big"
     ui_big = databigs_dir / "inxp_ui_40.big"
@@ -542,7 +544,7 @@ def prepare(databigs_dir: Path, output: Path, bindings_path: Path | None = None,
                 ps_swf = current_swf
 
             xbox_swf = build_swf_gamepad(ps_swf, gamepad_family, xbox_menus)
-            kb_swf = build_swf_keyboard(ps_swf, bindings_path)
+            kb_swf = build_swf_keyboard(ps_swf, bindings_path, keyboard_theme=(keyboard_menus_theme or keyboard_theme))
             if ps_swf_file.exists() and current_swf != ps_swf:
                 for s_name, blob in (("xbox", xbox_swf), ("keyboard", kb_swf)):
                     old_p = output / f"{SWF_PREFIX}{tag}_{s_name}.bin"
@@ -614,7 +616,7 @@ def prepare(databigs_dir: Path, output: Path, bindings_path: Path | None = None,
         orig = ps_gnf_blob[cursor:cursor + sz]
         w, h = dimensions(orig)
         desc = descriptor(rel.removesuffix(".gnf"))
-        kb_gnf = replace_image(orig, render_keycap(w, h, desc, bindings), separate_alpha=True)
+        kb_gnf = replace_image(orig, render_keycap(w, h, desc, bindings, theme=(keyboard_moves_theme or keyboard_theme)), separate_alpha=True)
         ground_stick = rel in ("text_ground_game_hud/las.gnf", "text_ground_game_hud/ras.gnf")
         stem = rel.rsplit("/", 1)[-1].removesuffix(".gnf").removesuffix("_hold").removeprefix("ue_")
         is_face = stem in ("digital_one", "digital_two", "digital_three", "digital_four")

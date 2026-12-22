@@ -420,9 +420,69 @@ def _key_to_kenney_png(key_name: str, available: set[str]) -> str | None:
     return None
 
 
+def _normalize_kb_slot(val: str = "text:white") -> str:
+    from ufc4_keyboard.keyboard_art import parse_kb_theme
+    raw = str(val or "text:white").strip().lower()
+    if raw in ("text", "letters", "keyboard-pc"):
+        return "text:white"
+    m, c = parse_kb_theme(raw)
+    return f"{m}:{c}"
+
+
+def _normalize_kb_preset(menus: str = "text", moves: str = "white") -> tuple[str, str]:
+    from ufc4_keyboard.keyboard_art import is_valid_color, parse_kb_theme
+    m_raw = str(menus or "text").strip().lower()
+    v_raw = str(moves or "white").strip().lower()
+    if m_raw in ("text", "icons") and is_valid_color(v_raw):
+        return m_raw, v_raw
+    mode, m_col = parse_kb_theme(m_raw)
+    if m_col != "white":
+        return mode, m_col
+    if is_valid_color(v_raw):
+        return mode, v_raw
+    _, v_col = parse_kb_theme(v_raw)
+    return mode, v_col
+
+
+def keyboard_preview(controls, names, theme, size: int = 64, trim: bool = False):
+    from ufc4_keyboard.keyboard_art import render
+    from types import SimpleNamespace
+    from PIL import Image
+    binding = SimpleNamespace(controls=controls)
+    out = []
+    for name in names:
+        im = Image.frombytes("RGBA", (size, size), render(size, size, {"controls": [name], "layout": "row"}, binding, theme=theme))
+        if trim:
+            bbox = im.getbbox()
+            if bbox:
+                im = im.crop(bbox)
+        out.append(im)
+    return out
+
+
 def apply_game_icons(game: str, target: Path, style: str, controls: dict[str, str], log,
-                     menus_preset: str = "white", moves_preset: str = "ring") -> str:
+                     menus_preset: str = "white", moves_preset: str = "ring", keyboard_theme: str = "text:white",
+                     keyboard_menus_theme: str | None = None, keyboard_moves_theme: str | None = None,
+                     replace_existing: bool = False) -> str:
     """Apply 'xbox', 'ps', 'switch', or 'keyboard' to UFC 2, UFC 3, UFC 4, or UFC 6."""
+    from ufc4_keyboard.keyboard_art import parse_kb_theme
+    kb_menus_t = keyboard_theme
+    kb_moves_t = keyboard_theme
+    if style == "keyboard":
+        if keyboard_menus_theme or keyboard_moves_theme:
+            km_m, kc_m = parse_kb_theme(keyboard_menus_theme or keyboard_theme)
+            km_v, kc_v = parse_kb_theme(keyboard_moves_theme or keyboard_theme)
+            kb_menus_t, kb_moves_t = f"{km_m}:{kc_m}", f"{km_v}:{kc_v}"
+        elif ":" in str(menus_preset) or ":" in str(moves_preset):
+            kb_menus_t = _normalize_kb_slot(menus_preset)
+            kb_moves_t = _normalize_kb_slot(moves_preset)
+        elif keyboard_theme in ("kenney", "letters", "mint", "pink", "") or ":" not in str(keyboard_theme):
+            km, kc = _normalize_kb_preset(menus_preset if menus_preset != "white" else keyboard_theme, moves_preset)
+            kb_menus_t = kb_moves_t = f"{km}:{kc}"
+        else:
+            km, kc = parse_kb_theme(keyboard_theme)
+            kb_menus_t = kb_moves_t = f"{km}:{kc}"
+        keyboard_theme = kb_moves_t
     is_ps_stock = (style == "ps" and menus_preset == "stock" and moves_preset == "stock")
     if game == "UFC2":
         bpath = bbport_path("UFC2")
@@ -433,7 +493,8 @@ def apply_game_icons(game: str, target: Path, style: str, controls: dict[str, st
         cache = _asset_cache_dir("UFC2")
         log("Patching UFC 2 chunkzip GNF button prompts...")
         count = apply_ufc2(target, cache, style, bpath if bpath.is_file() else None,
-                           menus_preset=menus_preset, moves_preset=moves_preset)
+                           menus_preset=menus_preset, moves_preset=moves_preset,
+                           keyboard_theme=keyboard_theme, keyboard_menus_theme=kb_menus_t, keyboard_moves_theme=kb_moves_t)
         return f"UFC 2 icons set to {style.upper()} ({count} GNF textures)!"
     if game == "UFC3":
         bpath = bbport_path("UFC3")
@@ -445,7 +506,8 @@ def apply_game_icons(game: str, target: Path, style: str, controls: dict[str, st
         log("Preparing UFC 3 button prompts (SWF + GNF)...")
         fam = "switch" if style == "switch" else ("ps" if style == "ps" else "xbox")
         info = u3_prepare(target, cache, bpath if bpath.is_file() else None,
-                          xbox_menus=menus_preset, xbox_moves=moves_preset, gamepad_family=fam)
+                          xbox_menus=menus_preset, xbox_moves=moves_preset, gamepad_family=fam,
+                          keyboard_theme=keyboard_theme, keyboard_menus_theme=kb_menus_t, keyboard_moves_theme=kb_moves_t)
         log(f"Prepared UFC 3: {info['gnf_count']} GNF textures.")
         target_slot = "ps" if is_ps_stock else ("keyboard" if style == "keyboard" else "xbox")
         u3_set(target, cache, target_slot)
@@ -466,10 +528,11 @@ def apply_game_icons(game: str, target: Path, style: str, controls: dict[str, st
         fam = "switch" if style == "switch" else ("ps" if style == "ps" else "xbox")
         log("Preparing UFC 4 Flash button art...")
         u4_prep_swf(archive, cache, bpath if bpath.is_file() else None,
-                    gamepad_family=fam, menus_preset=menus_preset)
+                    gamepad_family=fam, menus_preset=menus_preset, keyboard_theme=kb_menus_t)
         log("Preparing UFC 4 GNF prompt textures...")
         count = u4_prep_gnf(archive, manifest, cache, bpath if bpath.is_file() else None,
-                            xbox_menus=menus_preset, xbox_moves=moves_preset, gamepad_family=fam)
+                            xbox_menus=menus_preset, xbox_moves=moves_preset, gamepad_family=fam,
+                            keyboard_theme=kb_moves_t, keyboard_menus_theme=kb_menus_t, keyboard_moves_theme=kb_moves_t)
         log(f"Prepared UFC 4: {count} direct icon textures.")
         gnf_slot = "ps" if is_ps_stock else ("keyboard" if style == "keyboard" else "xbox")
         swf_slot = gnf_slot
@@ -513,7 +576,9 @@ def apply_game_icons(game: str, target: Path, style: str, controls: dict[str, st
                 log(f"Note: could not save Kyty keymap ({exc}); applying icons with custom keys.")
         return ii.run("install" if u6_style != "playstation" else "restore", target, profile,
                       log=log, style=u6_style, bindings=bindings,
-                      xbox_menus=menus_preset, xbox_moves=moves_preset)
+                      xbox_menus=menus_preset, xbox_moves=moves_preset, keyboard_theme=keyboard_theme,
+                      keyboard_menus_theme=kb_menus_t, keyboard_moves_theme=kb_moves_t,
+                      replace_existing=replace_existing is True)
 
     raise ValueError(f"Unsupported game: {game}")
 
@@ -577,9 +642,11 @@ class InstallerApp(tk.Tk if tk else object):
             "xbox": {"menus": "white", "moves": "ring"},
             "ps": {"menus": "stock", "moves": "stock"},
             "switch": {"menus": "solid", "moves": "solid"},
+            "keyboard": {"menus": "text", "moves": "white"},
         }
         self.prefs: dict = load_prefs()
         self.apply_all_var = tk.BooleanVar(value=False)
+        self.replace_existing_var = tk.BooleanVar(value=False)
         self.preset_pills: dict[tuple[str, str, str], tk.Button] = {}
         self.log_q: queue.Queue[str] = queue.Queue()
         self.busy = False
@@ -631,6 +698,11 @@ class InstallerApp(tk.Tk if tk else object):
             activeforeground=self.FG, font=("Segoe UI", 8), cursor="hand2",
         ).pack(side="right", padx=(0, 12))
 
+        tk.Checkbutton(
+            bar, text="Replace existing modifications (UFC 5/6)", variable=self.replace_existing_var,
+            bg=self.CARD, fg=self.FG, selectcolor=self.TILE, activebackground=self.CARD,
+            activeforeground=self.FG, font=("Segoe UI", 8), cursor="hand2",
+        ).pack(anchor="w", padx=12)
         path_row = tk.Frame(bar, bg=self.CARD)
         path_row.pack(fill="x", padx=12, pady=(2, 10))
         self.detect_lbl = tk.Label(path_row, text="Select a UFC 3, UFC 4, or UFC 6 folder.", bg=self.CARD, fg="#f5b841", font=("Segoe UI", 9))
@@ -711,9 +783,9 @@ class InstallerApp(tk.Tk if tk else object):
             zp, pref = (z23_p, p23) if g in ("UFC2", "UFC3") else (z4_p, p4)
             xm = self.presets["xbox"]["menus"]
             xv = self.presets["xbox"]["moves"]
-            if xm == "kenney":
+            if xm in ("kenney", "kenney_color"):
                 menus_icons = [im for s in ("digital_one", "digital_two", "digital_four", "digital_three", "left_bumper", "right_bumper")
-                               if (im := gamepad_icon("xbox", s, "kenney_white")) is not None]
+                               if (im := gamepad_icon("xbox", s, "kenney_color" if xm == "kenney_color" else "kenney_white")) is not None]
             else:
                 if xm == "outline":
                     m_face = ("ue_digital_one", "ue_digital_two", "ue_digital_four", "ue_digital_three")
@@ -723,7 +795,7 @@ class InstallerApp(tk.Tk if tk else object):
                     m_face = ("white/digital_one", "white/digital_two", "white/digital_four", "white/digital_three")
                 menus_icons = grab(zp, pref, m_face + ("left_bumper", "right_bumper"))
 
-            if xv == "kenney":
+            if xv in ("kenney", "kenney_color"):
                 moves_icons = [im for s in ("digital_one", "digital_two", "digital_four", "digital_three", "left_trigger", "right_trigger")
                                if (im := gamepad_icon("xbox", s, "kenney_color")) is not None]
             else:
@@ -805,7 +877,7 @@ class InstallerApp(tk.Tk if tk else object):
             else:
                 menus_icons = stock_ps_glyphs(colored=False)
 
-            if pv == "kenney":
+            if pv in ("kenney", "kenney_color"):
                 moves_icons = [im for s in ("digital_one", "digital_two", "digital_four", "digital_three", "left_trigger", "right_trigger")
                                if (im := gamepad_icon("ps", s, "kenney_color")) is not None]
             elif pv == "ps4_color":
@@ -813,6 +885,11 @@ class InstallerApp(tk.Tk if tk else object):
                                if (im := gamepad_icon("ps", s, "ps4_ea")) is not None] or stock_ps_glyphs(colored=True)
             else:
                 moves_icons = stock_ps_glyphs(colored=(g not in ("UFC5", "UFC6")))
+        if style == "keyboard":
+            km, kc = _normalize_kb_preset(self.presets["keyboard"].get("menus", "text"), self.presets["keyboard"].get("moves", "white"))
+            kb_theme = f"{km}:{kc}"
+            menus_icons = keyboard_preview(self.controls, ("Cross", "Circle", "Options", "TouchPad", "L1", "R1"), kb_theme)
+            moves_icons = keyboard_preview(self.controls, ("LeftStickUp", "LeftStickLeft", "LeftStickDown", "LeftStickRight", "L2", "R2"), kb_theme)
         return self._render_strip(menus_icons), self._render_strip(moves_icons)
 
     def _refresh_previews(self) -> None:
@@ -836,7 +913,7 @@ class InstallerApp(tk.Tk if tk else object):
         self._refresh_previews()
 
     def _refresh_preset_pills(self) -> None:
-        colors = {"xbox": self.GREEN, "ps": "#3867d6", "switch": "#b8293d"}
+        colors = {"xbox": self.GREEN, "ps": "#3867d6", "switch": "#b8293d", "keyboard": self.ACCENT}
         track_bg = "#111319"
         for (style, kind, val), b in self.preset_pills.items():
             active = self.presets[style][kind] == val
@@ -844,7 +921,7 @@ class InstallerApp(tk.Tk if tk else object):
         if hasattr(self, "btn_ps"):
             ps_stock = self.presets["ps"]["menus"] == "stock" and self.presets["ps"]["moves"] == "stock"
             self.btn_ps.config(
-                text="Restore PlayStation" if ps_stock else "Install PS Icons",
+                text="Restore Saved Icons" if ps_stock else "Install PS Icons",
                 bg="#2b3040" if ps_stock else "#3867d6",
             )
 
@@ -854,14 +931,16 @@ class InstallerApp(tk.Tk if tk else object):
         tk.Label(card, text=title, bg=self.CARD, fg=self.FG, font=("Segoe UI", 10, "bold")).pack(pady=(10, 6))
 
         menu_opts = {
-            "xbox": (("white", "White"), ("outline", "Outl"), ("colored", "Color"), ("kenney", "Ken")),
+            "xbox": (("white", "White"), ("outline", "Outl"), ("colored", "Color"), ("kenney", "Ken"), ("kenney_color", "KenC")),
             "ps": (("stock", "Stock"), ("ps4_color", "PS4"), ("kenney", "Ken"), ("kenney_color", "KenC")),
             "switch": (("solid", "Solid"), ("outline", "Outline")),
+            "keyboard": (("text", "Text"), ("icons", "Icons")),
         }.get(style)
         move_opts = {
-            "xbox": (("ring", "Ring"), ("disc", "Disc"), ("white", "White"), ("kenney", "Ken")),
-            "ps": (("stock", "Stock"), ("ps4_color", "PS4"), ("kenney", "Kenney")),
+            "xbox": (("ring", "Ring"), ("disc", "Disc"), ("white", "White"), ("kenney", "Ken"), ("kenney_color", "KenC")),
+            "ps": (("stock", "Stock"), ("ps4_color", "PS4"), ("kenney", "Kenney"), ("kenney_color", "KenC")),
             "switch": (("solid", "Solid"), ("outline", "Outline")),
+            "keyboard": (("white", "White"), ("pink", "Pink"), ("mint", "Mint"), ("coral", "Coral"), ("dark", "Dark")),
         }.get(style)
 
         track_bg = "#111319"
@@ -1018,7 +1097,7 @@ class InstallerApp(tk.Tk if tk else object):
         self.capturing_ctrl = None
         saved_p = self.prefs.get("presets", {}).get(game)
         if saved_p:
-            for s in ("xbox", "ps", "switch"):
+            for s in ("xbox", "ps", "switch", "keyboard"):
                 if s in saved_p:
                     self.presets[s].update(saved_p[s])
         else:
@@ -1028,6 +1107,8 @@ class InstallerApp(tk.Tk if tk else object):
             self.presets["ps"]["moves"] = "stock"
             self.presets["switch"]["menus"] = "solid"
             self.presets["switch"]["moves"] = "solid"
+            self.presets["keyboard"]["menus"] = "kenney"
+            self.presets["keyboard"]["moves"] = "kenney"
         self._refresh_preset_pills()
         self._refresh_tiles()
         self._refresh_previews()
@@ -1106,6 +1187,10 @@ class InstallerApp(tk.Tk if tk else object):
         if not self.game or not self.target:
             messagebox.showerror("Game Not Selected", "Select UFC 3, UFC 4, or UFC 6 first.")
             return
+        replace_existing = bool(self.replace_existing_var.get())
+        if replace_existing and not messagebox.askyesno("Replace existing modifications?",
+                "For UFC 5/6, replace existing icons and back up their current state. Restore returns to that state, which may contain another mod, rather than stock PlayStation icons. Continue?"):
+            return
         self.busy = True
         for b in (self.btn_xbox, self.btn_ps, self.btn_switch, self.btn_kb):
             b.config(state="disabled")
@@ -1116,7 +1201,8 @@ class InstallerApp(tk.Tk if tk else object):
 
         def _label_for() -> str:
             if style == "keyboard":
-                return "Keyboard (Kenney)"
+                km, kc = _normalize_kb_preset(pm, pv)
+                return f"Keyboard ({km.title()} · {kc.title()})"
             if style == "ps" and pm == "stock" and pv == "stock":
                 return "PlayStation (Stock)"
             name_map = {"xbox": "Xbox", "ps": "PlayStation", "switch": "Switch"}
@@ -1143,7 +1229,9 @@ class InstallerApp(tk.Tk if tk else object):
                 for g, r in targets:
                     self._log(f"Applying {lbl} to {g}...")
                     c_for_g = controls if g == game else (load_bbport_dict(bbport_path(g)) if g in ("UFC2", "UFC3", "UFC4") else load_kyty_dict(r))
-                    res = apply_game_icons(g, r, style, c_for_g, self._log, menus_preset=pm, moves_preset=pv)
+                    res = apply_game_icons(g, r, style, c_for_g, self._log, menus_preset=pm, moves_preset=pv,
+                                           keyboard_theme=f"{pm}:{pv}" if style == "keyboard" else "text:white",
+                                           replace_existing=replace_existing)
                     results.append(f"{g}: {res}")
                     self.prefs.setdefault("installed", {})[g] = lbl
                 save_prefs(self.prefs)
@@ -1374,16 +1462,16 @@ class InstallerApp(tk.Tk if tk else object):
              "MOVES controls the controls screen, move list, in-fight hints, and tutorials."),
             ("3. Icon Pack Presets",
              "• Xbox: Xbox One-style icons made by KLPS (White / Outline / Color menus × Ring / Disc / White moves) plus Kenney flat vector icons.\n"
-             "• PlayStation: Stock restores 100% untouched original game files. PS4 brings classic colored X/O/Square/Triangle moves to UFC 6 (PS5). Kenney applies Kenney PlayStation icons.\n"
+             "• PlayStation: Stock restores the saved icons; with Replace existing modifications, this is the previous mod state. PS4 brings classic colored X/O/Square/Triangle moves to UFC 6 (PS5). Kenney applies Kenney PlayStation icons.\n"
              "• Switch (Kenney): Nintendo Switch physical layout (B/A/Y/X, L/R/ZL/ZR, +/-) in Solid or Outline style.\n"
              "• Keyboard (Kenney): Crisp double-res Kenney keycaps matched to your actual bindings."),
             ("4. Keyboard Mapping (SacredFire & Kyty)",
              "Open 'Customize Keyboard Mapping' to rebind any control (click a key tile, press the new key, Esc cancels). "
              "The Keyboard preview updates live as you remap. Changes save automatically to bbport.ini (UFC 3/4) or UFC6.ini (UFC 6)."),
-            ("5. Safety & Restoring Stock Files",
-             "Always close the game before installing or restoring icons. Original game data is backed up automatically "
-             "(in %LOCALAPPDATA%\\UFCButtonIconsInstaller for UFC 3/4, and .ufc6-input-icons-backup.bin for UFC 6). "
-             "To revert anytime, select PlayStation (Stock / Stock) and click Restore PlayStation."),
+            ("5. Safety & Restoring Icons",
+             "Always close the game before installing or restoring icons. The saved icon state is backed up automatically "
+             "(in %LOCALAPPDATA%\\UFCButtonIconsInstaller for UFC 3/4, and .ufc6-input-icons-backup.zip plus its state JSON for UFC 5/6). "
+             "To revert, select PlayStation (Stock / Stock) and click Restore Saved Icons. With Replace existing modifications, this restores the previous mod state."),
         ], width=640)
 
     def _show_credits(self) -> None:

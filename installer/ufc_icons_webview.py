@@ -18,7 +18,7 @@ import zipfile
 
 import webview
 
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 GITHUB_RELEASES_API = "https://api.github.com/repos/thyaguster/ufc-controller-icons-mod/releases/latest"
 GITHUB_RELEASES_PAGE = "https://github.com/thyaguster/ufc-controller-icons-mod/releases/latest"
 
@@ -66,15 +66,18 @@ def _img_to_data_uri(im) -> str:
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def _render_strip_uri(icons: list, width: int = 216, height: int = 30, cell_w: int = 30, gap: int = 4) -> str:
+def _render_strip_uri(icons: list, width: int = 432, height: int = 60, cell_w: int = 54, gap: int = 8) -> str:
     from PIL import Image
     strip = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     if icons:
         n = len(icons)
-        slot_h = height - 4
+        slot_h = height - 14
         total_w = n * cell_w + (n - 1) * gap
         start_x = max(0, (width - total_w) // 2)
         for idx, im in enumerate(icons):
+            bbox = im.getbbox()
+            if bbox:
+                im = im.crop(bbox)
             sc = min(cell_w / im.width, slot_h / im.height)
             r = im.resize((max(1, round(im.width * sc)), max(1, round(im.height * sc))), Image.Resampling.LANCZOS)
             cx = start_x + idx * (cell_w + gap) + (cell_w - r.width) // 2
@@ -307,6 +310,7 @@ class BridgeAPI:
             "xbox": {"menus": "white", "moves": "ring"},
             "ps": {"menus": "stock", "moves": "stock"},
             "switch": {"menus": "solid", "moves": "solid"},
+            "keyboard": {"menus": "text:white", "moves": "text:white"},
         }
         self._busy = False
         self._pending_update: dict | None = None
@@ -355,14 +359,25 @@ class BridgeAPI:
         self._controls = core_ui.load_bbport_dict(core_ui.bbport_path(game)) if game in ("UFC2", "UFC3", "UFC4") else core_ui.load_kyty_dict(resolved)
         saved_p = self._prefs.get("presets", {}).get(game)
         if saved_p:
-            for s in ("xbox", "ps", "switch"):
+            for s in ("xbox", "ps", "switch", "keyboard"):
                 if s in saved_p:
                     self._presets[s].update(saved_p[s])
+            km_raw = self._presets["keyboard"].get("menus", "text:white")
+            kv_raw = self._presets["keyboard"].get("moves", "text:white")
+            if ":" not in str(km_raw) and str(km_raw).lower() in ("text", "icons") and ":" not in str(kv_raw):
+                km, kc = core_ui._normalize_kb_preset(km_raw, kv_raw)
+                self._presets["keyboard"] = {"menus": f"{km}:{kc}", "moves": f"{km}:{kc}"}
+            else:
+                self._presets["keyboard"] = {
+                    "menus": core_ui._normalize_kb_slot(km_raw),
+                    "moves": core_ui._normalize_kb_slot(kv_raw),
+                }
         else:
             self._presets["xbox"]["menus"] = "white"
             self._presets["xbox"]["moves"] = "disc" if game in ("UFC5", "UFC6") else "ring"
             self._presets["ps"] = {"menus": "stock", "moves": "stock"}
             self._presets["switch"] = {"menus": "solid", "moves": "solid"}
+            self._presets["keyboard"] = {"menus": "text:white", "moves": "text:white"}
         return True
 
     def _build_previews(self) -> dict:
@@ -374,12 +389,12 @@ class BridgeAPI:
 
         # Xbox
         xm, xv = self._presets["xbox"]["menus"], self._presets["xbox"]["moves"]
-        if xm == "kenney":
-            xb_m = [im for s in ("digital_one", "digital_two", "digital_four", "digital_three", "left_bumper", "right_bumper") if (im := gamepad_icon("xbox", s, "kenney_white")) is not None]
+        if xm in ("kenney", "kenney_color"):
+            xb_m = [im for s in ("digital_one", "digital_two", "digital_four", "digital_three", "left_bumper", "right_bumper") if (im := gamepad_icon("xbox", s, "kenney_color" if xm == "kenney_color" else "kenney_white")) is not None]
         else:
             mf = ("ue_digital_one", "ue_digital_two", "ue_digital_four", "ue_digital_three") if xm == "outline" else (("digital_one", "digital_two", "digital_four", "digital_three") if xm == "colored" else ("white/digital_one", "white/digital_two", "white/digital_four", "white/digital_three"))
             xb_m = _grab_gnf(zp, pref, mf + ("left_bumper", "right_bumper"))
-        if xv == "kenney":
+        if xv in ("kenney", "kenney_color"):
             xb_v = [im for s in ("digital_one", "digital_two", "digital_four", "digital_three", "left_trigger", "right_trigger") if (im := gamepad_icon("xbox", s, "kenney_color")) is not None]
         else:
             vf = _grab_gnf(self._z23_p, p23, ("black_large/digital_one", "black_large/digital_two", "black_large/digital_four", "black_large/digital_three")) if xv == "disc" else _grab_gnf(zp, pref, ("white/digital_one", "white/digital_two", "white/digital_four", "white/digital_three") if xv == "white" else ("digital_one", "digital_two", "digital_four", "digital_three"))
@@ -396,7 +411,7 @@ class BridgeAPI:
         else:
             ps_m = _stock_ps_glyphs(False)
 
-        if pv == "kenney":
+        if pv in ("kenney", "kenney_color"):
             ps_v = [im for s in ("digital_one", "digital_two", "digital_four", "digital_three", "left_trigger", "right_trigger") if (im := gamepad_icon("ps", s, "kenney_color")) is not None]
         elif pv == "ps4_color":
             ps_v = [im for s in ("digital_one", "digital_two", "digital_four", "digital_three") if (im := gamepad_icon("ps", s, "ps4_ea")) is not None] or _stock_ps_glyphs(True)
@@ -408,24 +423,11 @@ class BridgeAPI:
         sw_m = [im for s in ("digital_one", "digital_two", "digital_four", "digital_three", "left_bumper", "right_bumper") if (im := gamepad_icon("switch", s, sm)) is not None]
         sw_v = [im for s in ("digital_one", "digital_two", "digital_four", "digital_three", "left_trigger", "right_trigger") if (im := gamepad_icon("switch", s, sv)) is not None]
 
-        # Keyboard (live from self._controls)
-        kb_m, kb_v = [], []
-        if self._kz_p:
-            with zipfile.ZipFile(self._kz_p) as z:
-                avail = set(z.namelist())
-                for ctrl in ("Cross", "Circle", "Options", "TouchPad", "L1", "R1"):
-                    k = core_ui._key_to_kenney_png(self._controls.get(ctrl, ""), avail)
-                    if k:
-                        im = Image.open(io.BytesIO(z.read(k))).convert("RGBA")
-                        bb = im.getchannel("A").point(lambda v: 255 if v > 15 else 0).getbbox()
-                        kb_m.append(im.crop(bb) if bb else im)
-                for ctrl in ("LeftStickUp", "LeftStickLeft", "LeftStickDown", "LeftStickRight", "L2", "R2"):
-                    k = core_ui._key_to_kenney_png(self._controls.get(ctrl, ""), avail)
-                    if k:
-                        im = Image.open(io.BytesIO(z.read(k))).convert("RGBA")
-                        bb = im.getchannel("A").point(lambda v: 255 if v > 15 else 0).getbbox()
-                        kb_v.append(im.crop(bb) if bb else im)
-
+        # Keyboard (live from self._controls, independent MENUS & MOVES themes)
+        kb_m_t = core_ui._normalize_kb_slot(self._presets["keyboard"].get("menus", "text:white"))
+        kb_v_t = core_ui._normalize_kb_slot(self._presets["keyboard"].get("moves", "text:white"))
+        kb_m = core_ui.keyboard_preview(self._controls, ("Cross", "Circle", "Options", "TouchPad", "L1", "R1"), kb_m_t, size=128, trim=True)
+        kb_v = core_ui.keyboard_preview(self._controls, ("LeftStickUp", "LeftStickLeft", "LeftStickDown", "LeftStickRight", "L2", "R2"), kb_v_t, size=128, trim=True)
         return {
             "xbox": {"m": _render_strip_uri(xb_m), "v": _render_strip_uri(xb_v)},
             "ps": {"m": _render_strip_uri(ps_m), "v": _render_strip_uri(ps_v)},
@@ -433,12 +435,27 @@ class BridgeAPI:
             "keyboard": {"m": _render_strip_uri(kb_m), "v": _render_strip_uri(kb_v)},
         }
 
+    def preview_keyboard(self, mode: str = "text", color: str = "white") -> dict:
+        km, kc = core_ui._normalize_kb_preset(mode, color)
+        kb_theme = f"{km}:{kc}"
+        kb_m = core_ui.keyboard_preview(self._controls, ("Cross", "Circle", "Options", "TouchPad", "L1", "R1"), kb_theme, size=128, trim=True)
+        kb_v = core_ui.keyboard_preview(self._controls, ("LeftStickUp", "LeftStickLeft", "LeftStickDown", "LeftStickRight", "L2", "R2"), kb_theme, size=128, trim=True)
+        return {"mode": km, "color": kc, "m": _render_strip_uri(kb_m), "v": _render_strip_uri(kb_v)}
+
     def _backup_status(self) -> dict:
         g, t = self._game, self._target
         if not g or not t:
             return {"ready": False, "label": ""}
+        previous_state = False
         if g in ("UFC5", "UFC6"):
             ready = (t / ".ufc6-input-icons-backup.zip").is_file() or (t / ".ufc6-input-icons-backup.bin").is_file()
+            try:
+                with zipfile.ZipFile(t / ".ufc6-input-icons-backup.zip") as z:
+                    if z.getinfo("manifest.json").file_size <= 512 * 1024:
+                        manifest = json.loads(z.read("manifest.json"))
+                        previous_state = manifest.get("schema") == 2 and manifest.get("restore_kind") == "previous-state"
+            except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+                pass
         else:
             cache = core_ui._asset_cache_dir(g)
             if g == "UFC2":
@@ -447,7 +464,8 @@ class BridgeAPI:
                 ready = cache.is_dir() and any(cache.iterdir())
         return {
             "ready": ready,
-            "label": "Backup: Verified ✓" if ready else "Backup: Auto on install",
+            "previous_state": previous_state,
+            "label": "Backup: Previous state" if previous_state else ("Backup: Available" if ready else "Backup: Auto on install"),
         }
 
     def get_state(self) -> dict:
@@ -501,7 +519,23 @@ class BridgeAPI:
         return self.get_state()
 
     def set_preset(self, style: str, kind: str, val: str) -> dict:
-        self._presets[style][kind] = val
+        if style == "keyboard":
+            self._presets["keyboard"][kind] = core_ui._normalize_kb_slot(val)
+        else:
+            self._presets[style][kind] = val
+        if self._game:
+            self._prefs.setdefault("presets", {})[self._game] = {s: dict(v) for s, v in self._presets.items()}
+            core_ui.save_prefs(self._prefs)
+        return self.get_state()
+
+    def set_keyboard_preset(self, slot_or_mode: str, mode_or_color: str, color: str | None = None) -> dict:
+        if color is not None and slot_or_mode in ("menus", "moves"):
+            km, kc = core_ui._normalize_kb_preset(mode_or_color, color)
+            self._presets["keyboard"][slot_or_mode] = f"{km}:{kc}"
+        else:
+            km, kc = core_ui._normalize_kb_preset(slot_or_mode, mode_or_color)
+            val = f"{km}:{kc}"
+            self._presets["keyboard"] = {"menus": val, "moves": val}
         if self._game:
             self._prefs.setdefault("presets", {})[self._game] = {s: dict(v) for s, v in self._presets.items()}
             core_ui.save_prefs(self._prefs)
@@ -706,27 +740,24 @@ class BridgeAPI:
             },
         ]
         if self._kz_p:
-            with zipfile.ZipFile(self._kz_p) as z:
-                avail = set(z.namelist())
-                def kb_list(ctrls):
-                    out = []
-                    for c in ctrls:
-                        k = core_ui._key_to_kenney_png(self._controls.get(c, ""), avail)
-                        if k:
-                            im = Image.open(io.BytesIO(z.read(k))).convert("RGBA")
-                            bb = im.getchannel("A").point(lambda v: 255 if v > 15 else 0).getbbox()
-                            out.append(im.crop(bb) if bb else im)
-                    return out
-                sections.append({
-                    "title": f"Keyboard — Kenney (Active {self._game or 'Default'} Bindings)",
-                    "rows": [
-                        ("Face & System", strip(kb_list(("Cross", "Circle", "Square", "Triangle", "Options", "TouchPad", "L1", "R1", "L2", "R2", "L3", "R3")))),
-                        ("Sticks & D-Pad", strip(kb_list(("LeftStickUp", "LeftStickLeft", "LeftStickDown", "LeftStickRight", "Up", "Left", "Down", "Right", "RightStickUp", "RightStickLeft", "RightStickDown", "RightStickRight")))),
-                    ],
-                })
+            face_c = ("Cross", "Circle", "Square", "Triangle", "Options", "TouchPad", "L1", "R1", "L2", "R2")
+            move_c = ("LeftStickUp", "LeftStickLeft", "LeftStickDown", "LeftStickRight", "Up", "Left", "Down", "Right")
+            sections.append({
+                "title": f"Keyboard + Mouse — Text vs Icons & 16 Keycap Colors ({self._game or 'Default'} Bindings)",
+                "rows": [
+                    ("Text · White", strip(core_ui.keyboard_preview(self._controls, face_c, "text:white"))),
+                    ("Icons · White", strip(core_ui.keyboard_preview(self._controls, face_c, "icons:white"))),
+                    ("Text · Pink", strip(core_ui.keyboard_preview(self._controls, face_c, "text:pink"))),
+                    ("Icons · Mint", strip(core_ui.keyboard_preview(self._controls, face_c, "icons:mint"))),
+                    ("Text · Coral", strip(core_ui.keyboard_preview(self._controls, face_c, "text:coral"))),
+                    ("Icons · Lavender", strip(core_ui.keyboard_preview(self._controls, face_c, "icons:lavender"))),
+                    ("Text · Crimson", strip(core_ui.keyboard_preview(self._controls, move_c, "text:crimson"))),
+                    ("Icons · Dark", strip(core_ui.keyboard_preview(self._controls, move_c, "icons:dark"))),
+                ],
+            })
         return sections
 
-    def install(self, style: str, apply_all: bool, allow_restart: bool = False) -> dict:
+    def install(self, style: str, apply_all: bool, allow_restart: bool = False, replace_existing: bool = False) -> dict:
         if self._busy:
             return {"ok": False, "message": "Busy..."}
         if not self._game or not self._target:
@@ -746,7 +777,9 @@ class BridgeAPI:
             if self._window:
                 self._window.evaluate_js(f"window.onLog({json.dumps(str(msg))})")
 
-        def worker() -> None:
+        replace_existing = replace_existing is True
+
+        def worker(pm=pm, pv=pv) -> None:
             relaunch_list: list[tuple[str, str, str]] = []
             try:
                 for rec in conflicting:
@@ -771,7 +804,8 @@ class BridgeAPI:
                     targets.append((game, target))
 
                 if style == "keyboard":
-                    lbl = "Keyboard (Kenney)"
+                    km, kc = core_ui._normalize_kb_preset(pm, pv)
+                    lbl = f"Keyboard ({km.title()} · {kc.title()})"
                 elif style == "ps" and pm == "stock" and pv == "stock":
                     lbl = "PlayStation (Stock)"
                 else:
@@ -781,7 +815,13 @@ class BridgeAPI:
                 for g, r in targets:
                     _push_log(f"Applying {lbl} to {g}...")
                     c_for_g = controls if g == game else (core_ui.load_bbport_dict(core_ui.bbport_path(g)) if g in ("UFC2", "UFC3", "UFC4") else core_ui.load_kyty_dict(r))
-                    res = core_ui.apply_game_icons(g, r, style, c_for_g, _push_log, menus_preset=pm, moves_preset=pv)
+                    res = core_ui.apply_game_icons(
+                        g, r, style, c_for_g, _push_log, menus_preset=pm, moves_preset=pv,
+                        keyboard_theme=pv if style == "keyboard" else "text:white",
+                        keyboard_menus_theme=pm if style == "keyboard" else None,
+                        keyboard_moves_theme=pv if style == "keyboard" else None,
+                        replace_existing=replace_existing,
+                    )
                     results.append(f"{g}: {res}")
                     self._prefs.setdefault("installed", {})[g] = lbl
                 core_ui.save_prefs(self._prefs)
@@ -860,7 +900,7 @@ HTML = r"""<!DOCTYPE html>
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 11px; padding: 12px; display: flex; flex-direction: column; gap: 8px; transition: border-color .15s; }
   .card:hover { border-color: #3c4560; }
   .card-title { text-align: center; font-size: 14px; font-weight: 700; }
-  .prow { display: flex; align-items: center; justify-content: space-between; min-height: 24px; }
+  .prow { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 24px; }
   .prow.center { justify-content: center; }
   .plbl { color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .06em; }
 
@@ -870,6 +910,25 @@ HTML = r"""<!DOCTYPE html>
   .seg button.on-xbox { background: var(--green); color: #fff; }
   .seg button.on-ps { background: var(--blue); color: #fff; }
   .seg button.on-switch { background: var(--switch); color: #fff; }
+  .seg button.on-keyboard { background: #e63946; color: #fff; }
+
+  .kb-variants { display: flex; gap: 3px; flex: 1; min-width: 0; align-items: center; }
+  .kb-variants > button { flex: 0 0 auto; height: 22px; padding: 2px 5px; border: 1px solid #282e40; border-radius: 5px; background: #0e1017; color: var(--muted); font-size: 9.5px; font-weight: 700; cursor: pointer; transition: .12s; }
+  .kb-variants > button:hover { color: var(--fg); }
+  .kb-variants > button.active { background: #e63946; border-color: #e63946; color: #fff; }
+  .kb-color-wrap { position: relative; flex: 1; min-width: 78px; }
+  .kb-color-btn { width: 100%; height: 22px; display: flex; align-items: center; justify-content: space-between; gap: 3px; padding: 2px 5px; border: 1px solid #282e40; border-radius: 5px; background: #0e1017; color: var(--fg); font-size: 9.5px; font-weight: 700; cursor: pointer; transition: .12s; }
+  .kb-color-btn:hover, .kb-color-btn.open { border-color: #e63946; }
+  .kb-color-btn-main { display: flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; }
+  .kb-color-btn-label { white-space: nowrap; }
+  .kb-color-caret { color: var(--muted); font-size: 8.5px; flex: 0 0 auto; }
+  .kb-color-menu { position: absolute; top: calc(100% + 4px); right: 0; width: 232px; display: none; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; padding: 5px; background: #141926; border: 1px solid #2d354c; border-radius: 8px; box-shadow: 0 10px 26px rgba(0,0,0,0.65); z-index: 60; }
+  .kb-color-menu.up { top: auto; bottom: calc(100% + 4px); box-shadow: 0 -10px 26px rgba(0,0,0,0.65); }
+  .kb-color-menu.open { display: grid; }
+  .kb-color-opt { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--fg); font-size: 11px; font-weight: 600; text-align: left; cursor: pointer; }
+  .kb-color-opt:hover { background: #1e2638; }
+  .kb-color-opt.active { background: rgba(230, 57, 70, 0.22); border-color: rgba(230, 57, 70, 0.65); color: #fff; }
+  .kb-mini-key { width: 15px; height: 15px; flex: 0 0 15px; display: inline-flex; align-items: center; justify-content: center; }
 
   .strip-box { display: flex; justify-content: center; align-items: center; height: 32px; }
   .strip-box img { max-width: 100%; max-height: 30px; width: auto; height: auto; object-fit: contain; image-rendering: auto; }
@@ -972,6 +1031,7 @@ HTML = r"""<!DOCTYPE html>
         <button class="hbtn" onclick="browse()">Browse Folder...</button>
       </div>
     </div>
+    <div style="margin-top:10px"><label class="chk"><input type="checkbox" id="replace-existing" /> Replace existing modifications (UFC 5/6)</label></div>
     <div class="bar-bot">
       <div class="detect" id="detect-lbl">Detecting games...</div>
       <div class="bar-badges">
@@ -1024,15 +1084,147 @@ let capturing = null;
 let drawerOpen = false;
 
 const MENU_OPTS = {
-  xbox: [["white","White"],["outline","Outl"],["colored","Color"],["kenney","Ken"]],
+  xbox: [["white","White"],["outline","Outl"],["colored","Color"],["kenney","Ken"],["kenney_color","KenC"]],
   ps: [["stock","Stock"],["ps4_color","PS4"],["kenney","Ken"],["kenney_color","KenC"]],
   switch: [["solid","Solid"],["outline","Outline"]],
 };
 const MOVE_OPTS = {
-  xbox: [["ring","Ring"],["disc","Disc"],["white","White"],["kenney","Ken"]],
-  ps: [["stock","Stock"],["ps4_color","PS4"],["kenney","Kenney"]],
+  xbox: [["ring","Ring"],["disc","Disc"],["white","White"],["kenney","Ken"],["kenney_color","KenC"]],
+  ps: [["stock","Stock"],["ps4_color","PS4"],["kenney","Kenney"],["kenney_color","KenC"]],
   switch: [["solid","Solid"],["outline","Outline"]],
 };
+
+const KB_COLORS = [
+  { id: "white", label: "White", cap: "#F4F5F8", sym: "#1C1E26" },
+  { id: "pink", label: "Pink", cap: "#EC72D0", sym: "#181620" },
+  { id: "mint", label: "Mint", cap: "#40E4C4", sym: "#181620" },
+  { id: "coral", label: "Coral", cap: "#F46680", sym: "#181620" },
+  { id: "gold", label: "Gold", cap: "#F8C454", sym: "#181620" },
+  { id: "cyan", label: "Cyan", cap: "#38C6F4", sym: "#181620" },
+  { id: "orange", label: "Orange", cap: "#F58A42", sym: "#181620" },
+  { id: "lavender", label: "Lavender", cap: "#AC82F8", sym: "#181620" },
+  { id: "indigo", label: "Indigo", cap: "#5D78E6", sym: "#F8F8FC" },
+  { id: "lime", label: "Lime", cap: "#8EE854", sym: "#181620" },
+  { id: "peach", label: "Peach", cap: "#F8B28A", sym: "#181620" },
+  { id: "cream", label: "Cream", cap: "#EFE6D5", sym: "#181620" },
+  { id: "crimson", label: "Crimson", cap: "#D63C54", sym: "#F8F8FC" },
+  { id: "teal", label: "Teal", cap: "#1C8078", sym: "#F8F8FC" },
+  { id: "slate", label: "Slate", cap: "#4E5E7C", sym: "#F8F8FC" },
+  { id: "dark", label: "Dark", cap: "#2C2A38", sym: "#F8F8FC" },
+];
+const KB_COLOR_MAP = Object.fromEntries(KB_COLORS.map(c => [c.id, c]));
+let kbColorMenuOpen = null;
+const kbPreviewCache = new Map();
+
+function miniKeySvg(colorDef) {
+  const c = colorDef || KB_COLORS[0];
+  const letter = (c.label || "W")[0].toUpperCase();
+  return `<span class="kb-mini-key"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+    <rect x="1" y="1" width="14" height="14" rx="3.5" fill="${c.cap}" stroke="rgba(255,255,255,0.22)" stroke-width="0.9"/>
+    <text x="8" y="11" text-anchor="middle" font-size="8.6" font-weight="800" font-family="Segoe UI,system-ui,sans-serif" fill="${c.sym}">${letter}</text>
+  </svg></span>`;
+}
+
+function parseKbSlot(rawVal) {
+  const raw = String(rawVal || "text:white").toLowerCase();
+  let mode = "text", color = "white";
+  if (raw.includes(":")) {
+    const [m, c] = raw.split(":", 2);
+    mode = (m === "icons" || m === "kenney") ? "icons" : "text";
+    if (KB_COLOR_MAP[c]) color = c;
+  } else if (raw === "mint" || raw === "pink") {
+    mode = "icons"; color = raw;
+  } else if (raw === "icons" || raw === "kenney") {
+    mode = "icons";
+  } else if (KB_COLOR_MAP[raw]) {
+    mode = "icons"; color = raw;
+  }
+  return { mode, color };
+}
+
+function parseKbPreset(stObj) {
+  const src = stObj || S;
+  const kb = (src && src.presets && src.presets.keyboard) || {};
+  const mRaw = String(kb.menus || "text:white").toLowerCase();
+  const vRaw = String(kb.moves || "text:white").toLowerCase();
+  if (!mRaw.includes(":") && (mRaw === "text" || mRaw === "icons") && KB_COLOR_MAP[vRaw]) {
+    const both = { mode: mRaw, color: vRaw };
+    return { menus: both, moves: both };
+  }
+  return { menus: parseKbSlot(mRaw), moves: parseKbSlot(vRaw) };
+}
+
+function kbCacheKey(stObj, mode, color) {
+  const src = stObj || S;
+  const sig = src && src.controls ? JSON.stringify(src.controls) : "";
+  return `${sig}|${mode}|${color}`;
+}
+
+async function requestKbPreview(mode, color) {
+  const key = kbCacheKey(S, mode, color);
+  if (kbPreviewCache.has(key)) return kbPreviewCache.get(key);
+  const res = await api().preview_keyboard(mode, color);
+  if (res && res.m && res.v) kbPreviewCache.set(key, res);
+  return res;
+}
+
+function closeKbMenus() {
+  kbColorMenuOpen = null;
+  for (const slot of ["menus", "moves"]) {
+    const menu = document.getElementById(`kb-color-menu-${slot}`);
+    const btn = document.getElementById(`kb-color-btn-${slot}`);
+    if (menu) menu.classList.remove("open");
+    if (btn) btn.classList.remove("open");
+  }
+}
+
+function toggleKbColorMenu(slot, ev) {
+  if (ev) ev.stopPropagation();
+  const next = (kbColorMenuOpen === slot) ? null : slot;
+  closeKbMenus();
+  kbColorMenuOpen = next;
+  if (next) {
+    const menu = document.getElementById(`kb-color-menu-${next}`);
+    const btn = document.getElementById(`kb-color-btn-${next}`);
+    if (menu) menu.classList.add("open");
+    if (btn) btn.classList.add("open");
+  }
+}
+
+async function setKbMode(slot, mode) {
+  const parsed = parseKbPreset(S);
+  const color = (parsed[slot] || parsed.menus).color;
+  closeKbMenus();
+  await setKbPreset(slot, mode, color);
+}
+
+async function pickKbColor(slot, color, ev) {
+  if (ev) ev.stopPropagation();
+  const parsed = parseKbPreset(S);
+  const mode = (parsed[slot] || parsed.menus).mode;
+  closeKbMenus();
+  await setKbPreset(slot, mode, color);
+}
+
+async function setKbPreset(slot, mode, color) {
+  const cached = kbPreviewCache.get(kbCacheKey(S, mode, color));
+  if (cached && S && S.previews && S.previews.keyboard) {
+    S.presets.keyboard[slot] = `${mode}:${color}`;
+    S.previews.keyboard[slot === "menus" ? "m" : "v"] = cached[slot === "menus" ? "m" : "v"];
+    render(S);
+  }
+  const nextState = await api().set_keyboard_preset(slot, mode, color);
+  render(nextState);
+}
+
+document.addEventListener("click", (ev) => {
+  if (!kbColorMenuOpen) return;
+  const wrap = ev.target && ev.target.closest ? ev.target.closest(".kb-color-wrap") : null;
+  if (!wrap) closeKbMenus();
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && kbColorMenuOpen) closeKbMenus();
+});
 
 function render(st) {
   S = st;
@@ -1065,11 +1257,45 @@ function render(st) {
   const psStock = st.presets.ps.menus === "stock" && st.presets.ps.moves === "stock";
   const cardDefs = [
     { id:"xbox", title:"Xbox", btn:"Install Xbox Icons", bcls:"xbox" },
-    { id:"ps", title:"PlayStation", btn: psStock ? "Restore PlayStation" : "Install PS Icons", bcls: psStock ? "ps-stock" : "ps-custom" },
+    { id:"ps", title:"PlayStation", btn: psStock ? (st.backup.previous_state ? "Restore Previous Icons" : "Restore PlayStation") : "Install PS Icons", bcls: psStock ? "ps-stock" : "ps-custom" },
     { id:"switch", title:"Switch (Kenney)", btn:"Install Switch Icons", bcls:"switch" },
-    { id:"keyboard", title:"Keyboard (Kenney)", btn:"Save Keys & Install", bcls:"kb" },
+    { id:"keyboard", title:"Keyboard + Mouse", btn:"Save Keys & Install", bcls:"kb" },
   ];
   document.getElementById("cards").innerHTML = cardDefs.map(c => {
+    if (c.id === "keyboard") {
+      const kbParsed = parseKbPreset(st);
+      const mkKbRow = (slot, label) => {
+        const { mode, color } = kbParsed[slot];
+        const curColor = KB_COLOR_MAP[color] || KB_COLORS[0];
+        const isOpen = kbColorMenuOpen === slot;
+        const optsHtml = KB_COLORS.map(col => `
+          <button type="button" class="kb-color-opt ${col.id===curColor.id?'active':''}" onclick="pickKbColor('${slot}', '${col.id}', event)">
+            ${miniKeySvg(col)}<span>${col.label}</span>
+          </button>`).join("");
+        return `<div class="prow">
+          <span class="plbl">${label}</span>
+          <div class="kb-variants">
+            <button type="button" class="${mode==='text'?'active':''}" onclick="setKbMode('${slot}', 'text')">Text</button>
+            <button type="button" class="${mode==='icons'?'active':''}" onclick="setKbMode('${slot}', 'icons')">Icons</button>
+            <div class="kb-color-wrap">
+              <button type="button" id="kb-color-btn-${slot}" class="kb-color-btn ${isOpen?'open':''}" onclick="toggleKbColorMenu('${slot}', event)">
+                <span class="kb-color-btn-main">${miniKeySvg(curColor)}<span class="kb-color-btn-label">${curColor.label}</span></span>
+                <span class="kb-color-caret">&#9662;</span>
+              </button>
+              <div id="kb-color-menu-${slot}" class="kb-color-menu ${slot==='moves'?'up':''} ${isOpen?'open':''}">${optsHtml}</div>
+            </div>
+          </div>
+        </div>`;
+      };
+      return `<div class="card">
+        <div class="card-title">${c.title}</div>
+        ${mkKbRow('menus', 'MENUS')}
+        <div class="strip-box"><img src="${st.previews.keyboard.m}" /></div>
+        ${mkKbRow('moves', 'MOVES')}
+        <div class="strip-box"><img src="${st.previews.keyboard.v}" /></div>
+        <button class="act-btn ${c.bcls}" ${st.busy?'disabled':''} onclick="doInstall('keyboard')">${c.btn}</button>
+      </div>`;
+    }
     const mOpts = MENU_OPTS[c.id], vOpts = MOVE_OPTS[c.id];
     const mkSeg = (kind, opts) => opts ? `<div class="seg">${opts.map(([v,t]) =>
       `<button class="${st.presets[c.id][kind]===v?'on-'+c.id:''}" onclick="setPreset('${c.id}','${kind}','${v}')">${t}</button>`
@@ -1083,6 +1309,14 @@ function render(st) {
       <button class="act-btn ${c.bcls}" ${st.busy?'disabled':''} onclick="doInstall('${c.id}')">${c.btn}</button>
     </div>`;
   }).join("");
+  if (st && st.previews && st.previews.keyboard) {
+    const kbParsed = parseKbPreset(st);
+    const mKey = kbCacheKey(st, kbParsed.menus.mode, kbParsed.menus.color);
+    const vKey = kbCacheKey(st, kbParsed.moves.mode, kbParsed.moves.color);
+    if (mKey === vKey) {
+      kbPreviewCache.set(mKey, { mode: kbParsed.menus.mode, color: kbParsed.menus.color, m: st.previews.keyboard.m, v: st.previews.keyboard.v });
+    }
+  }
   renderKeymap();
 }
 
@@ -1165,12 +1399,14 @@ async function returnToGame(gid) {
   const target = gid || (document.getElementById("run-ret-btn") && document.getElementById("run-ret-btn").dataset.game) || null;
   await api().return_to_game(target);
 }
-async function doInstall(style, allowRestart = false) {
+async function doInstall(style, allowRestart = false, replacement = null) {
+  const replace = replacement === null ? document.getElementById("replace-existing").checked : replacement;
+  if (replace && replacement === null && !confirm("Replace existing UFC 5/6 icons? Their current state will be backed up. Restore returns to that state, which may contain another mod, rather than stock PlayStation icons.")) return;
   const all = document.getElementById("apply-all").checked;
   setStatus(allowRestart ? `Closing game and applying ${style.toUpperCase()}...` : `Applying ${style.toUpperCase()}...`);
-  const r = await api().install(style, all, allowRestart);
+  const r = await api().install(style, all, allowRestart, replace);
   if (r && r.needs_restart && r.running) {
-    _pendingInstall = { style };
+    _pendingInstall = { style, replace };
     const lbl = r.running.label || "the game";
     showModal(
       `Restart ${lbl} to Apply Icons?`,
@@ -1190,7 +1426,7 @@ async function confirmRestartInstall() {
   const p = _pendingInstall;
   _pendingInstall = null;
   await closeModal();
-  if (p) await doInstall(p.style, true);
+  if (p) await doInstall(p.style, true, p.replace);
 }
 setInterval(async () => {
   if (!window.pywebview || !window.pywebview.api || (S && S.busy)) return;
@@ -1254,8 +1490,8 @@ function openHelp() {
   showModal("Help & Tips", [
     ["1. Quick Start", "Pick UFC 2, UFC 3, UFC 4, UFC 5, or UFC 6 at the top (or click Browse Folder...). Choose your MENUS and MOVES presets on any card, preview them live, and click Install. Enable 'Apply to all detected UFC games' to patch all detected games in one click."],
     ["2. MENUS vs MOVES", "MENUS controls bottom-bar footer prompts, tab switches, and menu buttons. MOVES controls the controls screen, move list, in-fight hints, and tutorials."],
-    ["3. Icon Pack Presets", "• Xbox: Xbox One-style icons made by KLPS (White / Outline / Color menus × Ring / Disc / White moves) plus Kenney flat vector icons.\n• PlayStation: Stock restores 100% untouched original game files. PS4 brings classic colored X/O/Square/Triangle icons to UFC 5 & UFC 6. Kenney applies Kenney PlayStation icons.\n• Switch (Kenney): Nintendo Switch physical layout (B/A/Y/X, L/R/ZL/ZR, +/-) in Solid or Outline.\n• Keyboard (Kenney): Crisp double-res Kenney keycaps matched to your live bindings."],
-    ["4. Safety & Backups", "Always close the game before installing or restoring. Original game data is backed up automatically. To revert anytime, select PlayStation (Stock / Stock) and click Restore PlayStation."],
+    ["3. Icon Pack Presets", "• Xbox: Xbox One-style icons made by KLPS (White / Outline / Color menus × Ring / Disc / White moves) plus Kenney flat vector icons.\n• PlayStation: Stock restores the saved icons; with Replace existing modifications, this is the previous mod state. PS4 brings classic colored X/O/Square/Triangle icons to UFC 5 & UFC 6. Kenney applies Kenney PlayStation icons.\n• Switch (Kenney): Nintendo Switch physical layout (B/A/Y/X, L/R/ZL/ZR, +/-) in Solid or Outline.\n• Keyboard + Mouse (Kenney): Crisp double-res Kenney keycaps in Text or Icons mode across 16 uniform keycap colors, matched to your live bindings."],
+    ["4. Safety & Backups", "Always close the game before installing or restoring. The current icon state is backed up automatically. To revert, select PlayStation (Stock / Stock) and click Restore. With Replace existing modifications, this restores the previous mod state. Keep the backup ZIP and state JSON beside the game."],
   ].map(([h,t]) => `<div class="msec"><h3>${h}</h3><p>${t}</p></div>`).join(""));
 }
 function openCredits() {

@@ -183,7 +183,9 @@ def _ensure_backup(ui_big: Path, cache: Path) -> dict:
 
 def apply_ufc2(databigs_dir: Path, cache: Path, style: str,
                bindings_path: Path | None = None,
-               menus_preset: str = "white", moves_preset: str = "ring") -> int:
+               menus_preset: str = "white", moves_preset: str = "ring",
+               keyboard_theme: str = "icons", keyboard_menus_theme: str | None = None,
+               keyboard_moves_theme: str | None = None) -> int:
     """Apply 'ps', 'xbox', 'switch', or 'keyboard' to UFC 2 inxp_ui_40.big (100% reversible)."""
     ui_big = databigs_dir / "inxp_ui_40.big"
     if not ui_big.is_file():
@@ -218,7 +220,8 @@ def apply_ufc2(databigs_dir: Path, cache: Path, style: str,
         new_gnf = orig_gnf
         if style == "keyboard":
             desc = descriptor(rel.removesuffix(".gnf"))
-            new_gnf = replace_image(orig_gnf, render_keycap(w, h, desc, bindings), separate_alpha=True)
+            kb_t = (keyboard_menus_theme or keyboard_theme) if is_menu else (keyboard_moves_theme or keyboard_theme)
+            new_gnf = replace_image(orig_gnf, render_keycap(w, h, desc, bindings, theme=kb_t), separate_alpha=True)
         elif style == "switch":
             var = "outline" if (menus_preset if is_menu else moves_preset) == "outline" else "solid"
             im = None if ground_stick else gamepad_icon("switch", stem, var)

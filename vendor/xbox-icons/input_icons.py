@@ -243,7 +243,7 @@ def _patch_flash_klps_xbox(original: bytes, klps4: dict[str, bytes], decode_gnf,
             continue
         stem = target_bitmaps[cid]
         im = None
-        if family == "xbox" and xbox_menus != "kenney":
+        if family == "xbox" and xbox_menus not in ("kenney", "kenney_color"):
             if stem.startswith("ue_digital_"):
                 base = stem.removeprefix("ue_")
                 gnf_name = f"white/{base}.gnf" if xbox_menus == "white" else (f"{base}.gnf" if xbox_menus == "colored" else f"{stem}.gnf")
@@ -254,8 +254,8 @@ def _patch_flash_klps_xbox(original: bytes, klps4: dict[str, bytes], decode_gnf,
                 bb = im.getchannel("A").point(lambda v: 255 if v > 15 else 0).getbbox()
                 if bb:
                     im = im.crop(bb)
-        elif family == "xbox" and xbox_menus == "kenney":
-            im = gamepad_icon("xbox", stem, "kenney_white")
+        elif family == "xbox" and xbox_menus in ("kenney", "kenney_color"):
+            im = gamepad_icon("xbox", stem, "kenney_color" if xbox_menus == "kenney_color" else "kenney_white")
         elif family == "ps" and xbox_menus == "ps4_color":
             if stem.removeprefix("ue_") in ("digital_one", "digital_two", "digital_three", "digital_four"):
                 im = gamepad_icon("ps", stem, "ps4_ea")
@@ -364,7 +364,7 @@ def _apply_klps_colored_xbox(result, profile, log, xbox_menus: str = "white", xb
                     im = gamepad_icon("ps", stem, "ps4_ea")
                     if im is not None:
                         canvas = fit_rgba_image(im, w, h)
-                elif xbox_moves == "kenney":
+                elif xbox_moves in ("kenney", "kenney_color"):
                     im = gamepad_icon("ps", stem, "kenney_color")
                     if im is not None:
                         canvas = fit_rgba_image(im, w, h)
@@ -380,13 +380,13 @@ def _apply_klps_colored_xbox(result, profile, log, xbox_menus: str = "white", xb
                 im = gamepad_icon("ps", stem, "kenney_white")
                 if im is not None:
                     canvas = fit_rgba_image(im, w, h)
-            elif not is_face and (xbox_menus in ("kenney", "kenney_color") or xbox_moves == "kenney"):
+            elif not is_face and (xbox_menus in ("kenney", "kenney_color") or xbox_moves in ("kenney", "kenney_color")):
                 im = gamepad_icon("ps", stem, "kenney_white")
                 if im is not None:
                     canvas = fit_rgba_image(im, w, h)
         else:  # xbox
             if is_face and not is_menu:
-                if xbox_moves == "kenney":
+                if xbox_moves in ("kenney", "kenney_color"):
                     im = gamepad_icon("xbox", stem, "kenney_color")
                     if im is not None:
                         canvas = fit_rgba_image(im, w, h)
@@ -407,8 +407,8 @@ def _apply_klps_colored_xbox(result, profile, log, xbox_menus: str = "white", xb
                                 src_im = src_im.crop(bb)
                             canvas = fit_rgba_image(src_im, w, h)
             elif is_face and is_menu:
-                if xbox_menus == "kenney":
-                    im = gamepad_icon("xbox", stem, "kenney_white")
+                if xbox_menus in ("kenney", "kenney_color"):
+                    im = gamepad_icon("xbox", stem, "kenney_color" if xbox_menus == "kenney_color" else "kenney_white")
                     if im is not None:
                         canvas = fit_rgba_image(im, w, h)
                 else:
@@ -428,8 +428,8 @@ def _apply_klps_colored_xbox(result, profile, log, xbox_menus: str = "white", xb
                                 src_im = src_im.crop(bb)
                             canvas = fit_rgba_image(src_im, w, h)
             else:
-                if xbox_menus == "kenney":
-                    im = gamepad_icon("xbox", stem, "kenney_white")
+                if xbox_menus in ("kenney", "kenney_color"):
+                    im = gamepad_icon("xbox", stem, "kenney_color" if xbox_menus == "kenney_color" else "kenney_white")
                     if im is not None:
                         canvas = fit_rgba_image(im, w, h)
                 if canvas is None:
@@ -467,14 +467,14 @@ def _apply_klps_colored_xbox(result, profile, log, xbox_menus: str = "white", xb
         log(f"Applied {family.upper()} ({xbox_menus}/{xbox_moves}) to {len(modified)} texture slots and {flash_patched} Flash bitmaps.")
 
 
-def make_plan(files,profile,originals,style,bindings,log=lambda s:None,xbox_menus='white',xbox_moves='disc'):
+def make_plan(files,profile,originals,style,bindings,log=lambda s:None,xbox_menus='white',xbox_moves='disc',keyboard_theme='kenney',keyboard_menus_theme=None,keyboard_moves_theme=None,*,allow_modified=False):
     core.check(style in ('keyboard','xbox','playstation','switch','ps_custom'),'Unknown icon style.')
     bindings = bindings or defaults()
     custom_pad = bindings.has_custom_pad()
     if style=='playstation' and not custom_pad:
         return dict(originals)
     view=OriginalView(files,profile['entries'],originals)
-    xbox={e['id']:new for e,old,new in core.make_plan(view,profile['base'],log if style=='xbox' else lambda s:None)}
+    xbox={e['id']:new for e,old,new in core.make_plan(view,profile['base'],log if style=='xbox' else lambda s:None,allow_modified=allow_modified)}
     result=dict(originals)
     if style in ('xbox','playstation','switch','ps_custom'):
         if style=='xbox':
@@ -492,15 +492,18 @@ def make_plan(files,profile,originals,style,bindings,log=lambda s:None,xbox_menu
     bindings.validate()
     log('Preparing keyboard artwork from the selected bindings...')
     ops=profile['operations']
+    kb_menus_t = keyboard_menus_theme or keyboard_theme
+    kb_moves_t = keyboard_moves_theme or keyboard_theme
     def build(i):
         op=ops.get(i)
         if op is None:return result[i]
         kind=op['type'];old=originals[i]
-        if kind=='keyboard_pixels':value=texture(old,op['texture'],bindings)
+        if kind=='keyboard_pixels':
+            value=texture(old,op['texture'],bindings,kb_moves_t)
         elif kind=='keyboard_sha1':value=hashlib.sha1(build(op['entry'])).digest()
         elif kind=='keyboard_flash':
             log('Preparing menu button artwork...')
-            value=flash(old,bindings,op['bitmaps'])
+            value=flash(old,bindings,op['bitmaps'],kb_menus_t)
         elif kind=='xbox':value=xbox[i]
         else:raise core.PatchError('Unknown keyboard transformation.')
         core.check(len(value)==len(old),'Keyboard transformation changed the archive allocation.')
@@ -530,7 +533,10 @@ def write_backup(path,profile,originals):
     core.check(not path.exists(),'A unified restore backup already exists.')
     temp=path.with_name(path.name+'.new')
     core.check(not temp.exists(),'An unfinished unified backup exists. Keep it aside before retrying.')
-    manifest=dict(schema=1,profile_digest=profile['digest'],entries=profile['entries'])
+    previous=any(core.sha256(originals[e['id']])!=e['original_sha256'] for e in profile['entries'])
+    manifest=dict(schema=2 if previous else 1,profile_digest=profile['digest'],entries=profile['entries'])
+    if previous:
+        manifest.update(restore_kind='previous-state',hashes={str(i):core.sha256(data) for i,data in originals.items()})
     with temp.open('xb') as f:
         with zipfile.ZipFile(f,'w',compression=zipfile.ZIP_STORED) as z:
             z.writestr('manifest.json',json.dumps(manifest))
@@ -547,13 +553,15 @@ def read_backup(path,profile):
         core.check(len(z.namelist())==len(set(z.namelist()))==len(profile['entries'])+1,'Unexpected unified backup contents.')
         core.check(z.getinfo('manifest.json').file_size<=512*1024,'Unified backup manifest is too large.')
         m=json.loads(z.read('manifest.json'))
-        core.check(m.get('schema')==1 and m.get('profile_digest')==profile['digest'] and m.get('entries')==profile['entries'],
+        core.check(m.get('schema') in (1,2) and m.get('profile_digest')==profile['digest'] and m.get('entries')==profile['entries'],
                    'Unified backup does not match this patcher version. Use the installer that created it.')
+        if m['schema']==2:
+            core.check(m.get('restore_kind')=='previous-state' and set(m.get('hashes',{}))=={str(e['id']) for e in profile['entries']},'Incomplete previous-state backup.')
         for e in profile['entries']:
             name=f"ranges/{e['id']:04d}.bin"
             core.check(z.getinfo(name).file_size==e['length'],'Wrong original range length in unified backup.')
             data=z.read(name)
-            core.check(core.sha256(data)==e['original_sha256'],'Unified restore backup integrity check failed.')
+            core.check(core.sha256(data)==(e['original_sha256'] if m['schema']==1 else m['hashes'][str(e['id'])]),'Unified restore backup integrity check failed.')
             result[e['id']]=data
     return result
 
@@ -579,11 +587,12 @@ def read_state(path,profile):
     return state
 
 
-def verify_state(files,profile,state):
+def verify_state(files,profile,state,originals=None):
     actual={};hashes={}
     for e in profile['entries']:
         data=files.read(e);digest=core.sha256(data);i=str(e['id'])
         known={e['original_sha256'],state['current']['hashes'][i]}
+        if originals is not None:known.add(core.sha256(originals[e['id']]))
         if 'pending' in state:known.add(state['pending']['hashes'][i])
         core.check(digest in known,f"Game data changed outside this installer: {e['path']} at {e['offset']}. Nothing was written.")
         actual[e['id']]=data;hashes[i]=digest
@@ -611,9 +620,12 @@ def initial_originals(files,root,profile):
     return originals,actual
 
 
-def run(action,root,profile,log=lambda s:None,*,style='xbox',bindings=None,xbox_menus='white',xbox_moves='disc'):
+def run(action,root,profile,log=lambda s:None,*,style='xbox',bindings=None,xbox_menus='white',xbox_moves='disc',keyboard_theme='kenney',keyboard_menus_theme=None,keyboard_moves_theme=None,replace_existing=False):
     core.check(action in ('status','install','restore'),'Unknown input icon action.')
     root=core.validate_game(root,profile['base'])
+    if replace_existing:
+        metadata=json.loads(core.inside(root,'sce_sys/param.json').read_text(encoding='utf-8-sig'))
+        core.check(metadata.get('contentVersion')==profile['base']['content_version'],'Replace existing modifications requires the supported game version.')
     if action!='status':core.check(not core.game_running(),'Close UFC 6 before installing or restoring icons.')
     backup_path=core.inside(root,BACKUP);state_path=core.inside(root,STATE)
     with core.GameFiles(root,paths_for(profile),action!='status') as files:
@@ -622,13 +634,15 @@ def run(action,root,profile,log=lambda s:None,*,style='xbox',bindings=None,xbox_
             if state_path.exists():state=read_state(state_path,profile)
             else:
                 # A power loss after the backup rename but before the first
-                # state write leaves only original/verified legacy Xbox data.
-                # Recover that narrow case without accepting unknown artwork.
-                checked,raw=initial_originals(files,root,profile)
-                core.check(checked==originals,'Original recovery data differs from the unified backup.')
+                # state write leaves the saved baseline (or verified legacy
+                # Xbox data). Recover only those exact known bytes.
+                raw={e['id']:files.read(e) for e in profile['entries']}
+                if raw!=originals:
+                    checked,raw=initial_originals(files,root,profile)
+                    core.check(checked==originals,'Original recovery data differs from the unified backup.')
                 label='playstation' if raw==originals else 'xbox / previous install'
                 state=dict(schema=1,profile_digest=profile['digest'],current=snapshot(profile,raw,label))
-            actual,current=verify_state(files,profile,state)
+            actual,current=verify_state(files,profile,state,originals)
             actual_hashes={str(i):core.sha256(data) for i,data in actual.items()}
             if state.get('pending',{}).get('hashes')==actual_hashes:committed=state['pending']
             elif state['current']['hashes']==actual_hashes:committed=state['current']
@@ -638,30 +652,43 @@ def run(action,root,profile,log=lambda s:None,*,style='xbox',bindings=None,xbox_
             # must still recognize the bytes that preceded that second job.
             state=dict(schema=1,profile_digest=profile['digest'],current=committed)
         else:
-            originals,actual=initial_originals(files,root,profile)
+            if replace_existing and action=='install':
+                # Preserve the exact pre-install state, including third-party icons.
+                originals={e['id']:files.read(e) for e in profile['entries']}
+                actual=dict(originals)
+            else:
+                originals,actual=initial_originals(files,root,profile)
             current='playstation' if actual==originals else 'xbox / previous install'
             state=dict(schema=1,profile_digest=profile['digest'],current=snapshot(profile,actual,current))
+        previous=any(core.sha256(originals[e['id']])!=e['original_sha256'] for e in profile['entries'])
+        if previous and actual==originals:
+            current='previous state'
+            state['current']=snapshot(profile,actual,current)
         if action=='status':return f'Current icons: {current}. All {len(profile["entries"])} ranges verified.'
         if action=='restore':
             style='playstation'
             bindings=defaults()
         active_bindings = bindings or defaults()
-        desired=make_plan(files,profile,originals,style,active_bindings,log,xbox_menus=xbox_menus,xbox_moves=xbox_moves)
+        desired=make_plan(files,profile,originals,style,active_bindings,log,xbox_menus=xbox_menus,xbox_moves=xbox_moves,keyboard_theme=keyboard_theme,keyboard_menus_theme=keyboard_menus_theme,keyboard_moves_theme=keyboard_moves_theme,allow_modified=previous)
         if actual==desired:
             if backup_path.exists():atomic_json(state_path,state)
+            if previous and style=='playstation':return 'Previous icon state already restored; all ranges verified.'
             return f'{style.capitalize()} icons already installed; all ranges verified.'
         # Compute and verify the full next state before creating a backup or
         # touching any archive. The pending journal survives process loss.
         track_bindings = active_bindings if (style=='keyboard' or active_bindings.has_custom_pad()) else None
-        pending=snapshot(profile,desired,style,track_bindings)
+        kb_tag = f'keyboard:{keyboard_menus_theme or keyboard_theme}|{keyboard_moves_theme or keyboard_theme}'
+        mode='previous state' if previous and style=='playstation' else (style if style!='keyboard' else kb_tag)
+        pending=snapshot(profile,desired,mode,track_bindings)
         if not backup_path.exists():
             write_backup(backup_path,profile,originals)
             atomic_json(state_path,state)
         state['pending']=pending;atomic_json(state_path,state)
         core.check(not core.game_running(),'Close UFC 6 before applying icons; no game writes were made.')
         writes=[(e,actual[e['id']],desired[e['id']]) for e in profile['entries']]
-        log(f'Installing {style} icons with verified originals and rollback support...')
+        log(f'Installing {style} icons with a verified restore backup and rollback support...')
         core.transaction(files,writes)
         state=dict(schema=1,profile_digest=profile['digest'],current=pending)
         atomic_json(state_path,state)
+        if action=='restore' and previous:return 'Previous icon state restored and verified. Restart the game.'
         return f'{style.capitalize()} icons installed and verified. Restart UFC 6. Keep the local backup and state file.'
